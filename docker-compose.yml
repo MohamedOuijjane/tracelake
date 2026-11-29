@@ -155,7 +155,9 @@ services:
     networks: [tracelake]
 
   spark-master:
-    image: apache/spark:3.5.5-scala2.12-java17-python3-ubuntu
+    image: tracelake-spark:3.5.5
+    build: &spark-build
+      context: ./spark
     profiles: *core-profiles
     hostname: spark-master
     command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master"]
@@ -185,7 +187,8 @@ services:
     networks: [tracelake]
 
   spark-worker:
-    image: apache/spark:3.5.5-scala2.12-java17-python3-ubuntu
+    image: tracelake-spark:3.5.5
+    build: *spark-build
     profiles: *core-profiles
     command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
     environment:

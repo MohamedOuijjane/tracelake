@@ -86,6 +86,20 @@ A change is done when all of these are true:
 
 ## Local checks
 
+The test suite uses Python 3.11 and Java 17 (Spark 3.5.5 does not support the
+Python 3.13 / Java 23 combination). Install both test dependency sets in the
+same Python 3.11 environment before running the checks:
+
+```bash
+python -m pip install -r spark/requirements.txt
+python -m pip install -r airflow/requirements.txt \
+  --constraint https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.11.txt
+```
+
+On Windows, select Python 3.11 explicitly if `python` points to another
+version, for example `make test PYTHON="py -3.11"`. Make and Git Bash must
+also be installed and available in `PATH`.
+
 ```
 make lint
 make test

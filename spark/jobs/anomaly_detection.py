@@ -1,9 +1,7 @@
 """Anomaly detection on RED metrics with MLlib KMeans.
 
-Idea: cluster normal (service, minute) points. A point far from its nearest centroid is an
-anomaly. Distances above the threshold are published to the Kafka alerts topic.
-
-Skeleton. Training and scoring run; threshold tuning and model storage are TODO.
+Fit a KMeans model and a z-score baseline for each service using historical
+minutes. Score recent completed minutes and publish alerts to Kafka.
 
 Run: bash /opt/tracelake/spark/submit.sh anomaly_detection --train-days 7
 """
@@ -12,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import os
+from datetime import datetime, timedelta, timezone
 
 from pyspark.ml import Pipeline, PipelineModel
 from pyspark.ml.clustering import KMeans
@@ -23,6 +22,7 @@ from pyspark.sql import functions as F
 from common.spark_session import get_spark
 
 FEATURES = ["request_rate", "error_rate", "p50_ms", "p95_ms", "p99_ms"]
+SCORE_WINDOW_MINUTES = 15
 
 
 def build_pipeline(k: int, seed: int = 42) -> Pipeline:
@@ -55,6 +55,29 @@ def score(model: PipelineModel, df: DataFrame) -> DataFrame:
     )
 
 
+def z_score(train: DataFrame, recent: DataFrame) -> DataFrame:
+    """Score each point by its largest absolute feature z-score."""
+    stats = train.groupBy("service").agg(
+        F.count("*").alias("sample_count"),
+        *[F.avg(name).alias(f"mean_{name}") for name in FEATURES],
+        *[F.stddev_samp(name).alias(f"std_{name}") for name in FEATURES],
+    )
+    distances = [
+        F.abs(F.col(name) - F.col(f"mean_{name}"))
+        / F.greatest(F.col(f"std_{name}"), F.lit(1e-9))
+        for name in FEATURES
+    ]
+    return recent.join(stats.where(F.col("sample_count") >= 2), "service").withColumn(
+        "distance", F.greatest(*distances)
+    )
+
+
+def alert_rows(scores: DataFrame, threshold: float, detector: str) -> DataFrame:
+    return scores.where(F.col("distance") > threshold).select(
+        "service", "minute", "distance", *FEATURES, F.lit(detector).alias("detector")
+    )
+
+
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--red", default="s3a://gold/red_metrics")
@@ -62,29 +85,42 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--train-days", type=int, default=7)
     p.add_argument("--k", type=int, default=4)
     p.add_argument("--threshold", type=float, default=3.0, help="distance in std units")
+    p.add_argument("--z-threshold", type=float, default=3.0)
     p.add_argument("--bootstrap", default=os.getenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092"))
     p.add_argument("--alerts-topic", default="alerts")
-    return p.parse_args()
+    args = p.parse_args()
+    if args.k < 2 or args.train_days < 1:
+        p.error("--k must be at least 2 and --train-days must be positive")
+    return args
 
 
 def main() -> None:
     args = parse_args()
     spark = get_spark("anomaly_detection")
-    red = spark.read.format("hudi").load(args.red)
+    red = spark.read.format("hudi").load(args.red).dropna(subset=["service", *FEATURES])
 
-    cutoff = F.date_sub(F.current_date(), args.train_days)
-    train = red.where(F.col("minute") >= cutoff)
-    # TODO: load the model trained by the model_retrain DAG instead of fitting every run.
-    model = build_pipeline(args.k).fit(train)
-    model.write().overwrite().save(args.model_path)
+    end = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    score_start = end - timedelta(minutes=SCORE_WINDOW_MINUTES)
+    train_start = end - timedelta(days=args.train_days)
+    minute = F.col("minute")
+    train = red.where((minute >= train_start) & (minute < score_start))
+    recent = red.where((minute >= score_start) & (minute < end))
 
-    recent = red.where(F.col("minute") >= F.expr("current_timestamp() - INTERVAL 15 MINUTES"))
-    anomalies = score(model, recent).where(F.col("distance") > args.threshold)
+    anomalies = alert_rows(z_score(train, recent), args.z_threshold, "zscore")
+    for row in recent.select("service").distinct().collect():
+        service = row.service
+        history = train.where(F.col("service") == service)
+        if history.select(*FEATURES).distinct().limit(args.k).count() < args.k:
+            continue
+        model = build_pipeline(args.k).fit(history)
+        model.write().overwrite().save(f"{args.model_path.rstrip('/')}/{service}")
+        scored = score(model, recent.where(F.col("service") == service))
+        anomalies = anomalies.unionByName(alert_rows(scored, args.threshold, "kmeans"))
 
     alerts = anomalies.select(
         F.col("service").alias("key"),
         F.to_json(
-            F.struct("service", "minute", "distance", *FEATURES, F.lit("kmeans").alias("detector"))
+            F.struct("service", "minute", "distance", *FEATURES, "detector")
         ).alias("value"),
     )
     (
