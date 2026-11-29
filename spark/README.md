@@ -9,12 +9,18 @@ PySpark jobs for the lakehouse. Spark 3.5.5, Scala 2.12, Hudi 1.0.2.
 | [silver_service_calls.py](jobs/silver_service_calls.py) | batch | Silver spans | `s3a://silver/service_calls` (Hudi MoR) |
 | [gold_red_metrics.py](jobs/gold_red_metrics.py) | batch | Silver spans | `s3a://gold/red_metrics` |
 | [anomaly_detection.py](jobs/anomaly_detection.py) | batch, MLlib | Gold RED | Kafka `alerts` |
+| [root_cause.py](jobs/root_cause.py) | batch | Silver service calls | Ranked candidates as JSON on stdout |
 
 The anomaly job trains on historical RED metrics and scores the last 15 completed
 minutes. It fits one KMeans model per service with at least `--k` distinct feature
 vectors and saves it under `--model-path/<service>`. The z-score baseline uses
 at least two historical minutes per service. Alerts carry a `detector` value
 of `kmeans` or `zscore`, with separate `--threshold` and `--z-threshold` options.
+
+The root-cause job compares the latest minute with the preceding 15 minutes.
+It looks for increases in caller p95 latency, caller-to-server latency overhead,
+or callee error rate. Candidates farther downstream take priority over affected
+callers. Pass `--end` with a timezone-aware timestamp to replay a window.
 
 [common/spark_session.py](common/spark_session.py) builds every session with the Hudi, Kafka and S3A settings. Change versions there and in [submit.sh](submit.sh) together.
 
@@ -26,6 +32,7 @@ make topics
 make bronze                     # starts the streaming job in the background
 docker compose exec spark-master bash /opt/tracelake/spark/submit.sh silver_spans
 docker compose exec spark-master bash /opt/tracelake/spark/submit.sh silver_service_calls
+docker compose exec spark-master bash /opt/tracelake/spark/submit.sh root_cause
 ```
 
 ## Tests
