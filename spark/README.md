@@ -6,6 +6,7 @@ PySpark jobs for the lakehouse. Spark 3.5.5, Scala 2.12, Hudi 1.0.2.
 |---|---|---|---|
 | [bronze_ingest.py](jobs/bronze_ingest.py) | Structured Streaming | Kafka `otel.traces` | `s3a://bronze/otel_traces` |
 | [silver_spans.py](jobs/silver_spans.py) | batch | Bronze | `s3a://silver/spans` (Hudi MoR) |
+| [silver_service_calls.py](jobs/silver_service_calls.py) | batch | Silver spans | `s3a://silver/service_calls` (Hudi MoR) |
 | [gold_red_metrics.py](jobs/gold_red_metrics.py) | batch | Silver spans | `s3a://gold/red_metrics` |
 | [anomaly_detection.py](jobs/anomaly_detection.py) | batch, MLlib | Gold RED | Kafka `alerts` |
 
@@ -24,6 +25,7 @@ make up
 make topics
 make bronze                     # starts the streaming job in the background
 docker compose exec spark-master bash /opt/tracelake/spark/submit.sh silver_spans
+docker compose exec spark-master bash /opt/tracelake/spark/submit.sh silver_service_calls
 ```
 
 ## Tests

@@ -29,20 +29,23 @@ MoR because spans arrive in many small batches and can be duplicated. See [ADR 0
 
 ### `silver.service_calls`
 
-One row per parent and child span pair where the services differ, so it is an edge in the call graph.
+One row per cross-service parent CLIENT span and child SERVER span pair. The join uses the trace ID and the child's parent span ID.
 
 | Column | Type |
 |---|---|
 | `trace_id` | string |
+| `span_id` | string (child SERVER span ID) |
 | `caller` | string (parent span service) |
 | `callee` | string (child span service) |
 | `operation` | string |
-| `start_ts` | timestamp |
-| `duration_ms` | double |
-| `is_error` | boolean |
+| `start_ts`, `end_ts` | timestamp (SERVER span) |
+| `duration_ms` | double (CLIENT span duration) |
+| `server_duration_ms` | double (SERVER span duration) |
+| `overhead_ms` | double (CLIENT duration minus SERVER duration) |
+| `is_error` | boolean (SERVER span status is ERROR) |
 | `date` | string, partition |
 
-Type: MoR, key `trace_id` + child `span_id`.
+Type: MoR, key `trace_id` + child `span_id`, precombine `end_ts`.
 
 ### `silver.metrics`
 

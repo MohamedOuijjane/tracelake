@@ -204,7 +204,6 @@ def main() -> None:
         args.output
     )
     # TODO: read only new Bronze files (track last processed Kafka offsets or file times).
-    # TODO: derive silver.service_calls from parent/child pairs across services.
 
 
 if __name__ == "__main__":
