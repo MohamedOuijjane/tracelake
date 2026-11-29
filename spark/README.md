@@ -22,6 +22,18 @@ It looks for increases in caller p95 latency, caller-to-server latency overhead,
 or callee error rate. Candidates farther downstream take priority over affected
 callers. Pass `--end` with a timezone-aware timestamp to replay a window.
 
+For a live evaluation, collect the JSON result lines from recurring
+`root_cause` runs during the experiment. Use the incident log after healing
+the faults. The evaluator counts correct service alerts for precision and
+detected fault incidents for recall. Delay uses the first matching alert's
+emission time. F5 alerts count as false positives. Use `--grace-seconds` to
+allow delayed processing of a window that overlaps the fault.
+
+```bash
+python spark/jobs/evaluate_incidents.py \
+  --incidents loadgen/chaos/incidents.csv --detections detections.jsonl --grace-seconds 60
+```
+
 [common/spark_session.py](common/spark_session.py) builds every session with the Hudi, Kafka and S3A settings. Change versions there and in [submit.sh](submit.sh) together.
 
 ## Run on the local cluster

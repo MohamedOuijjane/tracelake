@@ -120,6 +120,7 @@ def main() -> None:
             changes, args.min_calls, args.latency_increase_ms, args.error_rate_increase
         )
         result = {
+            "detected_at": datetime.now(timezone.utc).isoformat(),
             "window_start": split.isoformat(),
             "window_end": end.isoformat(),
             "root_cause": candidates[0]["callee"] if candidates else None,
