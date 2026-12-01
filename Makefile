@@ -1,5 +1,6 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
+PYTHON ?= python
 CORE := $(COMPOSE) --profile core
 FULL := $(COMPOSE) --profile full
 DEMO := $(COMPOSE) --profile demo
@@ -48,10 +49,10 @@ ps: ## Show container status
 test: test-spark test-dags ## Run Spark unit tests and Airflow DAG import tests
 
 test-spark:
-	cd spark && python -m pytest -q
+	cd spark && $(PYTHON) -m pytest -q
 
 test-dags:
-	python -m pytest -q airflow/tests
+	$(PYTHON) -m pytest -q airflow/tests
 
 lint: ## Run ruff on all Python code
 	ruff check .

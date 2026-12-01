@@ -7,6 +7,7 @@ Versions must stay aligned:
 from __future__ import annotations
 
 import os
+import tempfile
 from collections.abc import Mapping
 
 from pyspark.sql import SparkSession
@@ -60,7 +61,10 @@ def build_conf(
     conf: dict[str, str] = {
         "spark.sql.session.timeZone": "UTC",
         "spark.sql.shuffle.partitions": "8",
-        "spark.jars.ivy": "/tmp/.ivy2",
+        # Ivy rejects Windows-style paths when they are written with Unix separators
+        # (for example, ``\tmp\.ivy2``). Use the platform's absolute temp directory;
+        # this is /tmp in the Linux containers and a valid absolute path on Windows.
+        "spark.jars.ivy": os.path.join(tempfile.gettempdir(), ".ivy2"),
     }
     if include_packages:
         conf["spark.jars.packages"] = ",".join(PACKAGES)

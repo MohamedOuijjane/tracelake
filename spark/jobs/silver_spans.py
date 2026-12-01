@@ -71,6 +71,8 @@ OTLP_TRACES = T.StructType(
 STATUS_NAMES = {0: "UNSET", 1: "OK", 2: "ERROR"}
 # OTLP span kinds kept by the contract. 0, 1, 4 and 5 become INTERNAL.
 KIND_NAMES = {2: "SERVER", 3: "CLIENT"}
+KNOWN_SERVICES = frozenset({"gateway", "orders", "restaurants", "payments", "delivery"})
+QUARANTINE_PATH = "s3a://silver/quarantine/spans"
 
 HUDI_OPTIONS = {
     "hoodie.table.name": "spans",
@@ -111,19 +113,26 @@ def kind_name(kind: F.Column) -> F.Column:
 
 
 def flatten_spans(bronze: DataFrame) -> DataFrame:
-    """Bronze rows with an OTLP JSON payload -> rows matching contracts/span.avsc."""
-    parsed = bronze.select(F.from_json("payload", OTLP_TRACES).alias("otlp"))
-    rs = parsed.select(F.explode("otlp.resourceSpans").alias("rs"))
+    """Bronze rows with OTLP JSON payloads -> one Silver row per span."""
+    ingest_ts = (
+        F.col("ingested_at")
+        if "ingested_at" in bronze.columns
+        else F.lit(None).cast("timestamp")
+    )
+    parsed = bronze.select(
+        F.from_json("payload", OTLP_TRACES).alias("otlp"), ingest_ts.alias("ingest_ts")
+    )
+    rs = parsed.select(F.explode("otlp.resourceSpans").alias("rs"), "ingest_ts")
     rs = rs.withColumn(
         "service",
         F.expr("filter(rs.resource.attributes, a -> a.key = 'service.name')[0].value.stringValue"),
     )
-    spans = rs.select("service", F.explode("rs.scopeSpans").alias("ss")).select(
-        "service", F.explode("ss.spans").alias("s")
+    spans = rs.select("service", "ingest_ts", F.explode("rs.scopeSpans").alias("ss")).select(
+        "service", "ingest_ts", F.explode("ss.spans").alias("s")
     )
     start_ns = F.col("s.startTimeUnixNano").cast("decimal(20,0)")
     end_ns = F.col("s.endTimeUnixNano").cast("decimal(20,0)")
-    return spans.select(
+    flattened = spans.select(
         F.col("s.traceId").alias("trace_id"),
         F.col("s.spanId").alias("span_id"),
         F.when(F.col("s.parentSpanId") == "", None)
@@ -139,13 +148,45 @@ def flatten_spans(bronze: DataFrame) -> DataFrame:
         F.map_from_entries(
             F.transform("s.attributes", lambda a: F.struct(a.key, attr_value_expr(a)))
         ).alias("attributes"),
-    ).withColumn("date", F.date_format("start_ts", "yyyy-MM-dd"))
+        F.col("ingest_ts"),
+    )
+    return (
+        flattened.withColumn(
+            "http_status",
+            F.coalesce(
+                F.col("attributes").getItem("http.status_code"),
+                F.col("attributes").getItem("http.response.status_code"),
+            ).cast("int"),
+        )
+        .withColumn("date", F.date_format("start_ts", "yyyy-MM-dd"))
+    )
+
+
+def split_valid(spans: DataFrame) -> tuple[DataFrame, DataFrame]:
+    """Split spans by required keys, non-negative duration, and known service."""
+    valid_condition = F.coalesce(
+        F.col("trace_id").isNotNull()
+        & (F.length(F.trim(F.col("trace_id"))) > 0)
+        & F.col("span_id").isNotNull()
+        & (F.length(F.trim(F.col("span_id"))) > 0)
+        & F.col("duration_ms").isNotNull()
+        & (F.col("duration_ms") >= 0)
+        & F.col("service").isin(*sorted(KNOWN_SERVICES)),
+        F.lit(False),
+    )
+    return spans.where(valid_condition), spans.where(~valid_condition)
+
+
+def deduplicate_spans(spans: DataFrame) -> DataFrame:
+    """Keep one row per Hudi record key within a batch."""
+    return spans.dropDuplicates(["trace_id", "span_id"])
 
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--bronze", default="s3a://bronze/otel_traces")
     p.add_argument("--output", default="s3a://silver/spans")
+    p.add_argument("--quarantine", default=QUARANTINE_PATH)
     p.add_argument("--date", help="Process one Bronze date partition (yyyy-MM-dd)")
     return p.parse_args()
 
@@ -156,11 +197,14 @@ def main() -> None:
     bronze = spark.read.parquet(args.bronze)
     if args.date:
         bronze = bronze.where(F.col("date") == args.date)
-    # TODO: read only new Bronze files (track last processed kafka offsets or file times).
-    # TODO: send rows that fail to parse to the otel.traces.dlq topic.
-    spans = flatten_spans(bronze).dropDuplicates(["trace_id", "span_id"])
-    spans.write.format("hudi").options(**HUDI_OPTIONS).mode("append").save(args.output)
-    # TODO: derive silver.service_calls from parent/child pairs across services.
+    spans = flatten_spans(bronze)
+    valid, quarantine = split_valid(spans)
+    # TODO: also publish quarantined rows to the otel.traces.dlq topic.
+    quarantine.write.mode("append").parquet(args.quarantine)
+    deduplicate_spans(valid).write.format("hudi").options(**HUDI_OPTIONS).mode("append").save(
+        args.output
+    )
+    # TODO: read only new Bronze files (track last processed Kafka offsets or file times).
 
 
 if __name__ == "__main__":
