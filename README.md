@@ -167,17 +167,6 @@ The Hudi bundle is picked to match the Spark minor version (`spark3.5`) and Scal
 5. **Hardening**: chaos tests with Toxiproxy, data quality checks, Hudi compaction and cleaning, schema evolution.
 6. **v1.0**: documented install, stable dashboards, tagged release.
 
-## Contributors
-
-| Area | Handle |
-|---|---|
-| Services, OTel, load generation, Kafka | @member1 |
-| Lakehouse, contracts | @member2 |
-| Spark jobs | @member3 |
-| Airflow, Grafana, CI | @member4 |
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
-
 ## License
 
 MIT. See [LICENSE](LICENSE).
