@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import csv
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from io import StringIO
 
 from _common import DEFAULT_ARGS, query_trino, todo
@@ -12,9 +12,10 @@ from airflow import DAG
 from airflow.operators.empty import EmptyOperator
 from airflow.operators.python import PythonOperator
 
+
 def build_daily_report(data_interval_start: datetime) -> dict[str, str]:
     """Render one daily RED summary per service."""
-    report_date = data_interval_start.astimezone(timezone.utc).date().isoformat()
+    report_date = data_interval_start.astimezone(UTC).date().isoformat()
     rows = query_trino(f"""
         SELECT
             service,
@@ -31,14 +32,16 @@ def build_daily_report(data_interval_start: datetime) -> dict[str, str]:
 
     output = StringIO()
     writer = csv.writer(output)
-    writer.writerow([
-        "service",
-        "request_count",
-        "requests_per_second",
-        "error_count",
-        "error_rate",
-        "max_minute_p95_ms",
-    ])
+    writer.writerow(
+        [
+            "service",
+            "request_count",
+            "requests_per_second",
+            "error_count",
+            "error_rate",
+            "max_minute_p95_ms",
+        ]
+    )
     writer.writerows(rows)
     return {"date": report_date, "csv": output.getvalue()}
 
