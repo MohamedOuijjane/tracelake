@@ -13,6 +13,30 @@ All tasks are placeholders that log a TODO. Each TODO comment says what the real
 
 UI: http://localhost:8081, login from `.env`.
 
+## Connections
+
+`airflow-init` registers the following connections in Airflow's metadata database after migration.
+
+| ID | Engine | Docker address |
+|---|---|---|
+| `tracelake_spark` | Spark Standalone | `spark://spark-master:7077` |
+| `tracelake_trino` | Trino, catalog `hudi` | `http://trino:8080` |
+| `tracelake_minio` | MinIO, S3-compatible | `http://minio:9000` |
+
+The MinIO connection uses `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` from `.env`.
+
+To verify that the scheduler can resolve all three connection IDs, run:
+
+```bash
+docker compose --profile full exec -T airflow-scheduler python - <<'PY'
+from airflow.hooks.base import BaseHook
+
+for conn_id in ("tracelake_spark", "tracelake_trino", "tracelake_minio"):
+    BaseHook.get_connection(conn_id)
+    print(conn_id)
+PY
+```
+
 ## Tests
 
 ```
