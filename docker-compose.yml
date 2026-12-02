@@ -169,6 +169,8 @@ services:
       - "7077:7077"
     volumes:
       - ./spark:/opt/tracelake/spark:ro
+      # Ivy cache of spark-submit --packages, kept across restarts (see spark/submit.sh).
+      - spark-ivy:/tmp/.ivy2
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8080"]
       interval: 10s
@@ -202,6 +204,8 @@ services:
       - "8083:8081"
     volumes:
       - ./spark:/opt/tracelake/spark:ro
+      # Ivy cache of spark-submit --packages, kept across restarts (see spark/submit.sh).
+      - spark-ivy:/tmp/.ivy2
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8081"]
       interval: 10s
@@ -681,3 +685,4 @@ volumes:
   airflow-logs:
   grafana-data:
   hive-metastore-db-data:
+  spark-ivy:
