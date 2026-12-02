@@ -80,32 +80,54 @@ make order
 
 - Docker Engine 24+ with Docker Compose v2.20+
 - GNU Make
-- RAM available to Docker:
+- RAM available to Docker: 8 GB is enough for the `full` profile (about 5 GB used once it is up, measured on a laptop with 8 GB given to Docker Desktop). The memory limits in `docker-compose.yml` add up to about 16 GB, so give Docker more if you also run Spark batch jobs next to the Bronze stream.
+- About 20 GB of free disk: the images take about 15 GB, plus the build cache and the volumes.
+- First start: `make up-full` pulls and builds the images, which takes several minutes the first time (the Java services and the Hive Metastore image are the slowest), and the first Spark job downloads its packages into the `spark-ivy` volume (about 860 MB, about 5 minutes). Later starts take 2 to 3 minutes.
 
-| Profile | What runs | RAM |
-|---|---|---|
-| `core` | Kafka, MinIO, Spark master and worker | 8 GB |
-| `full` | core + collector, 5 services, Postgres, Airflow, Trino, Grafana | 16 GB |
-| `demo` | full + k6 load generator | 16 GB |
+| Profile | What runs |
+|---|---|
+| `core` | Kafka, MinIO, Spark master and worker |
+| `full` | core + collector, the 5 services, Toxiproxy, Kafka UI, Postgres, Hive Metastore, Airflow, Trino, Grafana |
+| `demo` | full + k6 load generator |
 
 ## Quick start
 
 ```
 cp .env.example .env
-make up          # core profile
-make topics      # create Kafka topics
+make up-full     # full profile, builds the images, waits until every service is healthy
+make order       # one food order through the gateway
+make demo        # k6 traffic (lunch profile, 2 minutes by default)
+make bronze      # start the Bronze streaming job on the Spark cluster
 ```
 
-Then, for the whole stack with traffic:
-
-```
-make demo
-make logs
-```
+`make up` starts only the `core` profile. Kafka topics are created at startup by `kafka-init`; `make topics` runs the same script again.
 
 `make demo` starts only what is missing and never rebuilds or recreates running containers, so a job running on the Spark cluster (for example `make bronze`) keeps running. After a code change, run `make up-full`, which rebuilds the images.
 
-Stop with `make down`. Remove all data with `make clean`.
+Stop with `make down`. Remove all data with `make clean`. A step by step demo of the whole platform is in [docs/demo.md](docs/demo.md).
+
+## Make targets
+
+`make help` lists them all.
+
+| Target | What it does |
+|---|---|
+| `make up` | Start the `core` profile (Kafka, MinIO, Spark) |
+| `make up-full` | Start the `full` profile, rebuilding images, and wait until every service is healthy |
+| `make demo` | Start what is missing plus the k6 load generator, without recreating running containers |
+| `make down` | Stop all containers, keep volumes |
+| `make clean` | Stop all containers and remove volumes |
+| `make ps`, `make logs s=<service>` | Container status, follow logs |
+| `make topics` | Create the Kafka topics (idempotent) |
+| `make seed` | Push sample OTLP spans to `otel.traces` (useful with `core` only) |
+| `make order` | Place one food order through the gateway |
+| `make bronze` | Start the Bronze streaming job (log: `/tmp/bronze_ingest.log` in `spark-master`) |
+| `make dlq-peek`, `make bad-message` | Read `otel.traces.dlq`, send one malformed message to `otel.traces` |
+| `make chaos`, `make chaos FAULT=F2` | Inject fault F1 (2 s latency on payments) or F2 (errors on restaurants) |
+| `make heal`, `make chaos-status` | Clear every fault, show active faults and the open incident |
+| `make control` | Run the F5 control peak (no fault) |
+| `make day` | Replay an accelerated food delivery day (24 min) |
+| `make test`, `make lint` | Spark and Airflow tests, ruff |
 
 ## Service URLs
 
@@ -114,7 +136,7 @@ Stop with `make down`. Remove all data with `make clean`.
 | Gateway (API entry) | http://localhost:8000 | `/api/menu/{id}`, `/api/orders`, `/api/payments` |
 | Grafana | http://localhost:3000 | login from `.env` |
 | Airflow | http://localhost:8081 | login from `.env` |
-| Trino | http://localhost:8082 | user `grafana`, no password |
+| Trino | http://localhost:8082 | any user name, no password |
 | Spark master UI | http://localhost:8080 | |
 | Spark worker UI | http://localhost:8083 | |
 | MinIO console | http://localhost:9001 | login from `.env` |
@@ -122,6 +144,7 @@ Stop with `make down`. Remove all data with `make clean`.
 | Kafka UI | http://localhost:8085 | cluster `tracelake`, topics and consumer lag |
 | Kafka (host clients) | localhost:9094 | inside the network: `kafka:9092` |
 | OTLP gRPC / HTTP | localhost:4317 / localhost:4318 | |
+| Toxiproxy API | http://127.0.0.1:8474 | local only, used by `make chaos` and `make heal` |
 
 ## Versions
 
@@ -146,12 +169,12 @@ The Hudi bundle is picked to match the Spark minor version (`spark3.5`) and Scal
 ```
 .
 ├── docker-compose.yml     one file, three profiles
-├── Makefile               up, up-full, demo, down, clean, topics, logs, ps, test, lint, seed, order
+├── Makefile               stack, traffic, fault and pipeline targets (make help)
 ├── contracts/             Avro schemas for spans and metrics
-├── docs/                  architecture and ADRs
+├── docs/                  architecture, ADRs, demo script
 ├── services/              gateway, orders, restaurants, payments, delivery
 ├── otel/                  collector config and image
-├── loadgen/               k6 scenarios, chaos notes
+├── loadgen/               k6 profiles, fault injection and incidents.csv
 ├── kafka/                 topic creation and sample data
 ├── lakehouse/             MinIO buckets, Trino catalog, Hudi table design
 ├── spark/                 streaming and batch jobs, shared session, tests
