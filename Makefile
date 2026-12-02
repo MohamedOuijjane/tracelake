@@ -31,11 +31,26 @@ up-full: env ## Start the full profile (core + services, Airflow, Trino, Grafana
 	$(FULL) up -d --build
 	$(FULL) up -d --wait --no-deps --no-recreate $(call LONG_RUNNING,$(FULL))
 
-# Starts only what is missing (k6, and the full profile if it is not up). It never rebuilds or
-# recreates running containers, so a Bronze job running on the Spark cluster survives.
-# Run make up-full first to rebuild images after a code change.
+# Starts only what is missing. It never rebuilds or recreates running containers, so a Bronze
+# job running on the Spark cluster survives. Run make up-full first to rebuild after a change.
+#   stack down: start the whole demo profile once, init jobs included, like a first start
+#   stack up:   start only the long-running services that are not running, then k6, all with
+#               --no-deps, so the one-shot init jobs (airflow-init, kafka-init, minio-init) do
+#               not run again against the live stack
 demo: env ## Start the full profile plus the k6 load generator, without recreating running containers
-	$(DEMO) up -d --no-recreate
+	@running="$$($(DEMO) ps --status running --services 2>/dev/null)"; \
+	if [ -z "$$running" ]; then \
+	  echo "demo: stack is down, starting the demo profile"; \
+	  set -x; $(DEMO) up -d --no-recreate; \
+	else \
+	  missing=""; \
+	  for s in $(filter-out k6,$(call LONG_RUNNING,$(DEMO))); do \
+	    grep -qx "$$s" <<< "$$running" || missing="$$missing $$s"; \
+	  done; \
+	  set -x; \
+	  if [ -n "$$missing" ]; then $(DEMO) up -d --wait --no-deps --no-recreate $$missing; fi; \
+	  $(DEMO) up -d --no-deps --no-recreate k6; \
+	fi
 
 down: ## Stop all containers, keep volumes
 	$(ALL) down
