@@ -103,6 +103,8 @@ make demo
 make logs
 ```
 
+`make demo` starts only what is missing and never rebuilds or recreates running containers, so a job running on the Spark cluster (for example `make bronze`) keeps running. After a code change, run `make up-full`, which rebuilds the images.
+
 Stop with `make down`. Remove all data with `make clean`.
 
 ## Service URLs
