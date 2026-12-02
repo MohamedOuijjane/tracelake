@@ -21,6 +21,20 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
 
+  restaurants-go:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/restaurants
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/restaurants/go.mod
+          cache-dependency-path: services/restaurants/go.sum
+      - run: go vet ./...
+      - run: go test ./...
+
   spark-tests:
     runs-on: ubuntu-latest
     steps:
