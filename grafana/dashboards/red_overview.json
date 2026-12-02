@@ -25,14 +25,14 @@
     {
       "id": 1,
       "type": "timeseries",
-      "title": "Request rate (req/s)",
+      "title": "Requests per minute",
       "gridPos": { "x": 0, "y": 0, "w": 8, "h": 8 },
       "datasource": { "type": "trino-datasource", "uid": "trino" },
       "targets": [
         {
           "refId": "A",
           "format": 0,
-          "rawSQL": "SELECT minute AS time, service, request_rate FROM hudi.gold.red_metrics WHERE $__timeFilter(minute) AND service IN ($service) ORDER BY 1"
+          "rawSQL": "SELECT minute AS time, service, request_count FROM hudi.gold.red_metrics WHERE $__timeFilter(minute) AND service IN ($service) ORDER BY 1"
         }
       ]
     },
