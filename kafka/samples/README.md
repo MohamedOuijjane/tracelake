@@ -6,7 +6,7 @@ Format: one OTLP JSON `ExportTraceServiceRequest` per line, as written by the co
 
 The fields we keep after flattening are defined in [contracts/span.avsc](../../contracts/span.avsc).
 
-Use it to test the Spark jobs, especially `silver_spans.py`, on real data without starting the whole platform.
+Use it to test the Spark jobs, especially `silver_spans.py`, on real data without starting the whole platform. No test reads it yet.
 
 Regenerate it with the full profile and k6 running:
 

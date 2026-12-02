@@ -19,9 +19,12 @@ curl -X POST localhost:8000/api/payments \
 |---|---|---|
 | `201` | `{"payment_id": "...", "order_id": 1, "status": "PAID"}` | Charged |
 | `402` | `{"status": "DECLINED", "order_id": 1, "reason": "card declined"}` | Simulated card decline, a business answer |
+| `422` | FastAPI validation error | Invalid body, for example `amount` not above 0 |
 | `5xx` | | Real failure of payments itself only |
 
 A decline is not an error: its SERVER span stays without `ERROR`, so declines do not count in the error rate that detection watches. About `PAYMENT_FAILURE_RATE` (5%) of the charges are declined.
+
+The service listens on port 8000 inside the network and is not published to the host. In the stack, `orders` reaches it through toxiproxy (`http://toxiproxy:8666`, chaos fault F1) and the gateway routes `/api/payments` to it directly.
 
 ## Telemetry
 

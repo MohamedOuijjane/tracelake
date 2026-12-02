@@ -32,6 +32,7 @@ curl -X POST localhost:8000/api/orders \
 | `409` | `REJECTED` | Business rejection: a dish is unknown or unavailable (restaurants answered `409`) |
 | `402` | `PAYMENT_FAILED` | Business rejection: payments declined the card (payments answered `402 DECLINED`) |
 | `404` | | Unknown restaurant, nothing stored |
+| `400` | | `restaurant_id` or `items` missing, nothing stored |
 | `502` | `CHECK_FAILED`, `PAYMENT_ERROR` or `DELIVERY_FAILED` | A dependency failed: it answered `5xx` (or an unexpected `4xx`) or could not be reached |
 
 A `502` body names the failing dependency, for example:
@@ -57,13 +58,17 @@ The OpenTelemetry Java agent instruments Spring MVC (`SERVER` span), JDBC, and t
 
 ## Config
 
-| Variable | Description |
-|---|---|
-| `SPRING_DATASOURCE_URL` | JDBC URL of Postgres |
-| `SPRING_DATASOURCE_USERNAME` | DB user |
-| `SPRING_DATASOURCE_PASSWORD` | DB password |
-| `RESTAURANTS_URL` | Base URL of the restaurants service |
-| `PAYMENTS_URL` | Base URL of the payments service |
-| `DELIVERY_URL` | Base URL of the delivery service |
+| Variable | Default | Value in docker-compose.yml |
+|---|---|---|
+| `SPRING_DATASOURCE_URL` | `jdbc:postgresql://localhost:5432/orders` | `jdbc:postgresql://postgres:5432/${ORDERS_DB_NAME}` |
+| `SPRING_DATASOURCE_USERNAME` | `orders` | `${ORDERS_DB_USER}` |
+| `SPRING_DATASOURCE_PASSWORD` | `orders` | `${ORDERS_DB_PASSWORD}` |
+| `RESTAURANTS_URL` | `http://localhost:8003` | `http://restaurants:8080` |
+| `PAYMENTS_URL` | `http://localhost:8002` | `http://toxiproxy:8666`, the `payments` proxy used by chaos fault F1 ([loadgen/chaos](../../loadgen/chaos/README.md)) |
+| `DELIVERY_URL` | `http://localhost:8004` | `http://delivery:8000` |
+
+The three calls share one JDK HTTP client pinned to HTTP/1.1, with a 2 s connect timeout and a 5 s read timeout. HTTP/1.1 matters: the default HTTP/2 upgrade header made the Python services drop SERVER spans on reused connections.
+
+The service listens on port 8080 inside the network and is not published to the host: call it through the gateway (`localhost:8000/api/orders`) or `make order`.
 
 The schema is created by Hibernate (`ddl-auto: update`). Replace with Flyway before v1.0.
