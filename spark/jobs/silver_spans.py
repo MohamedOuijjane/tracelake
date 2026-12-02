@@ -115,9 +115,7 @@ def kind_name(kind: F.Column) -> F.Column:
 def flatten_spans(bronze: DataFrame) -> DataFrame:
     """Bronze rows with OTLP JSON payloads -> one Silver row per span."""
     ingest_ts = (
-        F.col("ingested_at")
-        if "ingested_at" in bronze.columns
-        else F.lit(None).cast("timestamp")
+        F.col("ingested_at") if "ingested_at" in bronze.columns else F.lit(None).cast("timestamp")
     )
     parsed = bronze.select(
         F.from_json("payload", OTLP_TRACES).alias("otlp"), ingest_ts.alias("ingest_ts")
@@ -150,16 +148,13 @@ def flatten_spans(bronze: DataFrame) -> DataFrame:
         ).alias("attributes"),
         F.col("ingest_ts"),
     )
-    return (
-        flattened.withColumn(
-            "http_status",
-            F.coalesce(
-                F.col("attributes").getItem("http.status_code"),
-                F.col("attributes").getItem("http.response.status_code"),
-            ).cast("int"),
-        )
-        .withColumn("date", F.date_format("start_ts", "yyyy-MM-dd"))
-    )
+    return flattened.withColumn(
+        "http_status",
+        F.coalesce(
+            F.col("attributes").getItem("http.status_code"),
+            F.col("attributes").getItem("http.response.status_code"),
+        ).cast("int"),
+    ).withColumn("date", F.date_format("start_ts", "yyyy-MM-dd"))
 
 
 def split_valid(spans: DataFrame) -> tuple[DataFrame, DataFrame]:

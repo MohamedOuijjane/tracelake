@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
@@ -108,7 +108,7 @@ def main() -> None:
             raise ValueError
     except ValueError:
         parser.error("--end must include a timezone, for example 2026-11-29T12:00:00Z")
-    end = end.astimezone(timezone.utc) if end else datetime.now(timezone.utc)
+    end = end.astimezone(UTC) if end else datetime.now(UTC)
     split = end - timedelta(minutes=args.recent_minutes)
     start = split - timedelta(minutes=args.baseline_minutes)
 
@@ -120,7 +120,7 @@ def main() -> None:
             changes, args.min_calls, args.latency_increase_ms, args.error_rate_increase
         )
         result = {
-            "detected_at": datetime.now(timezone.utc).isoformat(),
+            "detected_at": datetime.now(UTC).isoformat(),
             "window_start": split.isoformat(),
             "window_end": end.isoformat(),
             "root_cause": candidates[0]["callee"] if candidates else None,

@@ -28,6 +28,8 @@ the faults. The evaluator counts correct service alerts for precision and
 detected fault incidents for recall. Delay uses the first matching alert's
 emission time. F5 alerts count as false positives. Use `--grace-seconds` to
 allow delayed processing of a window that overlaps the fault.
+Run the evaluator from a directory that contains both input files, directly or
+in subdirectories.
 
 ```bash
 python spark/jobs/evaluate_incidents.py \

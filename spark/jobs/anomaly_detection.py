@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import argparse
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from pyspark.ml import Pipeline, PipelineModel
 from pyspark.ml.clustering import KMeans
@@ -63,8 +63,7 @@ def z_score(train: DataFrame, recent: DataFrame) -> DataFrame:
         *[F.stddev_samp(name).alias(f"std_{name}") for name in FEATURES],
     )
     distances = [
-        F.abs(F.col(name) - F.col(f"mean_{name}"))
-        / F.greatest(F.col(f"std_{name}"), F.lit(1e-9))
+        F.abs(F.col(name) - F.col(f"mean_{name}")) / F.greatest(F.col(f"std_{name}"), F.lit(1e-9))
         for name in FEATURES
     ]
     return recent.join(stats.where(F.col("sample_count") >= 2), "service").withColumn(
@@ -99,7 +98,7 @@ def main() -> None:
     spark = get_spark("anomaly_detection")
     red = spark.read.format("hudi").load(args.red).dropna(subset=["service", *FEATURES])
 
-    end = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    end = datetime.now(UTC).replace(second=0, microsecond=0)
     score_start = end - timedelta(minutes=SCORE_WINDOW_MINUTES)
     train_start = end - timedelta(days=args.train_days)
     minute = F.col("minute")
@@ -119,9 +118,7 @@ def main() -> None:
 
     alerts = anomalies.select(
         F.col("service").alias("key"),
-        F.to_json(
-            F.struct("service", "minute", "distance", *FEATURES, "detector")
-        ).alias("value"),
+        F.to_json(F.struct("service", "minute", "distance", *FEATURES, "detector")).alias("value"),
     )
     (
         alerts.write.format("kafka")

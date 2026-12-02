@@ -5,17 +5,13 @@ from jobs.gold_red_metrics import red_metrics
 from jobs.silver_spans import deduplicate_spans, flatten_spans, split_valid
 
 
-def _payload(
-    trace_id, span_id, start_ns, end_ns, status=1, parent="", kind=2, service="orders"
-):
+def _payload(trace_id, span_id, start_ns, end_ns, status=1, parent="", kind=2, service="orders"):
     return json.dumps(
         {
             "resourceSpans": [
                 {
                     "resource": {
-                        "attributes": [
-                            {"key": "service.name", "value": {"stringValue": service}}
-                        ]
+                        "attributes": [{"key": "service.name", "value": {"stringValue": service}}]
                     },
                     "scopeSpans": [
                         {

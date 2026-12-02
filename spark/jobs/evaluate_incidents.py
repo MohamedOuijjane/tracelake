@@ -17,6 +17,14 @@ def timestamp(value: str) -> datetime:
     return result
 
 
+def evaluation_input_path(value: str) -> Path:
+    directory = Path.cwd()
+    path = (directory / value).resolve()
+    if not path.is_relative_to(directory) or not path.is_file():
+        raise argparse.ArgumentTypeError("expected an existing file inside the working directory")
+    return path
+
+
 @dataclass(frozen=True)
 class Incident:
     incident_id: str
@@ -30,8 +38,10 @@ def read_incidents(path: Path) -> list[Incident]:
         incidents = []
         for row in csv.DictReader(source):
             incident = Incident(
-                row["incident_id"], row["target_service"],
-                timestamp(row["start_ts"]), timestamp(row["end_ts"]),
+                row["incident_id"],
+                row["target_service"],
+                timestamp(row["start_ts"]),
+                timestamp(row["end_ts"]),
             )
             if incident.end <= incident.start:
                 raise ValueError(f"Incident {incident.incident_id} must have a positive duration")
@@ -59,7 +69,8 @@ def evaluate(incidents: list[Incident], detections: list[dict], grace_seconds: i
 
         in_control = any(control.start <= emitted < control.end for control in controls)
         matches = [
-            fault for fault in faults
+            fault
+            for fault in faults
             if service == fault.target_service
             and fault.start <= emitted < fault.end + grace
             and start < fault.end
@@ -89,8 +100,10 @@ def evaluate(incidents: list[Incident], detections: list[dict], grace_seconds: i
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--incidents", required=True, type=Path)
-    parser.add_argument("--detections", required=True, type=Path, help="Root-cause JSONL output")
+    parser.add_argument("--incidents", required=True, type=evaluation_input_path)
+    parser.add_argument(
+        "--detections", required=True, type=evaluation_input_path, help="Root-cause JSONL output"
+    )
     parser.add_argument("--grace-seconds", type=int, default=0)
     args = parser.parse_args()
     if args.grace_seconds < 0:
