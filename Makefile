@@ -115,5 +115,6 @@ order: ## Place one food order through the gateway (needs the full profile)
 	@echo
 
 bronze: ## Start the Bronze streaming job on the Spark cluster (log: /tmp/bronze_ingest.log)
-	$(CORE) exec -d spark-master bash -c "bash /opt/tracelake/spark/submit.sh bronze_ingest > /tmp/bronze_ingest.log 2>&1"
+	$(CORE) exec -d -e SPARK_EXECUTOR_MEMORY=512m -e SPARK_DRIVER_MEMORY=512m spark-master \
+	  bash -c "bash /opt/tracelake/spark/submit.sh bronze_ingest > /tmp/bronze_ingest.log 2>&1"
 	@echo "follow with: docker compose exec spark-master tail -f /tmp/bronze_ingest.log"
