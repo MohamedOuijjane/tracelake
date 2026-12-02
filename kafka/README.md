@@ -5,7 +5,7 @@ Single Kafka 3.9.1 broker in KRaft mode (no ZooKeeper). Auto topic creation is o
 | Topic | Partitions | Retention | Producer |
 |---|---|---|---|
 | `otel.traces` | 6 | 3 days | OTel Collector |
-| `otel.traces.dlq` | 3 | 7 days | Planned: records the Spark jobs cannot parse (no producer yet) |
+| `otel.traces.dlq` | 3 | 7 days | `bronze_ingest.py`: `otel.traces` messages it cannot parse |
 | `otel.metrics` | 3 | 3 days | OTel Collector |
 | `otel.logs` | 3 | 1 day | OTel Collector |
 | `alerts` | 1 | 7 days | `anomaly_detection.py` |
@@ -16,14 +16,14 @@ Single Kafka 3.9.1 broker in KRaft mode (no ZooKeeper). Auto topic creation is o
 
 `otel.traces.dlq` is meant to hold the `otel.traces` messages that the Spark jobs cannot parse, with the error reason, so one bad record does not stop the stream and it can be inspected and replayed.
 
-Today nothing writes to it: the Bronze job keeps every message as is, and the Silver job writes the spans it rejects to `s3a://silver/quarantine/spans` (Parquet). Publishing them to this topic is still a TODO in `spark/jobs/silver_spans.py`.
+The Bronze job (`spark/jobs/bronze_ingest.py`) writes here every message that is empty, not valid JSON, or a JSON object without a `resourceSpans` array, and keeps it out of Bronze. Spans that parse but break the span contract are a different case: the Silver job writes them to `s3a://silver/quarantine/spans` (Parquet).
 
-The agreed message format is one JSON object:
+Each message is one JSON object, keyed like the original message:
 
 | Field | Content |
 |---|---|
 | `value` | Original message value, as a string |
-| `error` | Why parsing failed |
+| `error` | Why parsing failed: `empty message`, `not valid JSON` or `no resourceSpans array` |
 | `source_topic` | Topic the message came from, `otel.traces` |
 | `source_partition` | Partition of the original message |
 | `source_offset` | Offset of the original message |
@@ -34,7 +34,7 @@ This folder only creates the topic. Writing to it belongs to the processing laye
 | Command | What it does |
 |---|---|
 | `make bad-message` | Sends one non JSON message to `otel.traces` to exercise the DLQ path |
-| `make dlq-peek` | Prints the last 10 messages of `otel.traces.dlq`, with their timestamps, using [dlq-peek.sh](dlq-peek.sh). Empty until a job writes to the topic |
+| `make dlq-peek` | Prints the last 10 messages of `otel.traces.dlq`, with their timestamps, using [dlq-peek.sh](dlq-peek.sh). Needs the Bronze job running (`make bronze`) |
 
 Browse topics and messages in Kafka UI at http://localhost:8085 (cluster `tracelake`, full profile). Host clients connect to `localhost:9094`, containers to `kafka:9092`.
 
