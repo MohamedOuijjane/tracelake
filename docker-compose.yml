@@ -156,7 +156,7 @@ services:
 
   spark-master:
     image: tracelake-spark:3.5.5
-    build: &spark-build
+    build:
       context: ./spark
     profiles: *core-profiles
     hostname: spark-master
@@ -187,8 +187,10 @@ services:
     networks: [tracelake]
 
   spark-worker:
+    # Same image as spark-master, built once there. Building the same tag from two services
+    # made two parallel builds race for it, and the next "up --build" then recreated both
+    # Spark containers, killing running jobs.
     image: tracelake-spark:3.5.5
-    build: *spark-build
     profiles: *core-profiles
     command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
     environment:
