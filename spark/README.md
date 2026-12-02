@@ -28,12 +28,12 @@ the faults. The evaluator counts correct service alerts for precision and
 detected fault incidents for recall. Delay uses the first matching alert's
 emission time. F5 alerts count as false positives. Use `--grace-seconds` to
 allow delayed processing of a window that overlaps the fault.
-Run the evaluator from a directory that contains both input files, directly or
-in subdirectories.
+Save the detection output as `detections.jsonl` alongside `incidents.csv`
+and run the evaluator from that directory.
 
 ```bash
-python spark/jobs/evaluate_incidents.py \
-  --incidents loadgen/chaos/incidents.csv --detections detections.jsonl --grace-seconds 60
+cd loadgen/chaos
+python ../../spark/jobs/evaluate_incidents.py --grace-seconds 60
 ```
 
 [common/spark_session.py](common/spark_session.py) builds every session with the Hudi, Kafka and S3A settings. Change versions there and in [submit.sh](submit.sh) together.

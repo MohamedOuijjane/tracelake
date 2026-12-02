@@ -43,7 +43,7 @@ def score(model: PipelineModel, df: DataFrame) -> DataFrame:
         [(i, [float(x) for x in c]) for i, c in enumerate(centers)], ["cluster", "center"]
     )
     scored = model.transform(df).withColumn("fvec", vector_to_array("features"))
-    return scored.join(F.broadcast(centers_df), "cluster").withColumn(
+    return scored.join(F.broadcast(centers_df), "cluster", how="inner").withColumn(
         "distance",
         F.sqrt(
             F.aggregate(
@@ -66,7 +66,7 @@ def z_score(train: DataFrame, recent: DataFrame) -> DataFrame:
         F.abs(F.col(name) - F.col(f"mean_{name}")) / F.greatest(F.col(f"std_{name}"), F.lit(1e-9))
         for name in FEATURES
     ]
-    return recent.join(stats.where(F.col("sample_count") >= 2), "service").withColumn(
+    return recent.join(stats.where(F.col("sample_count") >= 2), "service", how="inner").withColumn(
         "distance", F.greatest(*distances)
     )
 

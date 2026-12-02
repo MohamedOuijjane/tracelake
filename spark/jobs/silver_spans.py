@@ -159,15 +159,12 @@ def flatten_spans(bronze: DataFrame) -> DataFrame:
 
 def split_valid(spans: DataFrame) -> tuple[DataFrame, DataFrame]:
     """Split spans by required keys, non-negative duration, and known service."""
+    has_trace_id = F.length(F.trim("trace_id")) > 0
+    has_span_id = F.length(F.trim("span_id")) > 0
+    has_valid_duration = F.col("duration_ms") >= 0
+    has_known_service = F.col("service").isin(*sorted(KNOWN_SERVICES))
     valid_condition = F.coalesce(
-        F.col("trace_id").isNotNull()
-        & (F.length(F.trim(F.col("trace_id"))) > 0)
-        & F.col("span_id").isNotNull()
-        & (F.length(F.trim(F.col("span_id"))) > 0)
-        & F.col("duration_ms").isNotNull()
-        & (F.col("duration_ms") >= 0)
-        & F.col("service").isin(*sorted(KNOWN_SERVICES)),
-        F.lit(False),
+        has_trace_id & has_span_id & has_valid_duration & has_known_service, F.lit(False)
     )
     return spans.where(valid_condition), spans.where(~valid_condition)
 

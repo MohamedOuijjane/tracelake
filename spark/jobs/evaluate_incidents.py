@@ -17,14 +17,6 @@ def timestamp(value: str) -> datetime:
     return result
 
 
-def evaluation_input_path(value: str) -> Path:
-    directory = Path.cwd()
-    path = (directory / value).resolve()
-    if not path.is_relative_to(directory) or not path.is_file():
-        raise argparse.ArgumentTypeError("expected an existing file inside the working directory")
-    return path
-
-
 @dataclass(frozen=True)
 class Incident:
     incident_id: str
@@ -100,17 +92,13 @@ def evaluate(incidents: list[Incident], detections: list[dict], grace_seconds: i
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--incidents", required=True, type=evaluation_input_path)
-    parser.add_argument(
-        "--detections", required=True, type=evaluation_input_path, help="Root-cause JSONL output"
-    )
     parser.add_argument("--grace-seconds", type=int, default=0)
     args = parser.parse_args()
     if args.grace_seconds < 0:
         parser.error("--grace-seconds must be non-negative")
     try:
-        incidents = read_incidents(args.incidents)
-        with args.detections.open(encoding="utf-8-sig") as source:
+        incidents = read_incidents(Path("incidents.csv"))
+        with Path("detections.jsonl").open(encoding="utf-8-sig") as source:
             detections = [json.loads(line) for line in source if line.strip()]
         result = evaluate(incidents, detections, args.grace_seconds)
     except (OSError, KeyError, ValueError) as error:
