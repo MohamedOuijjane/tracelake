@@ -1,0 +1,4 @@
+# The Spark image runs Python 3.10, so the jobs must not use 3.11 only features
+# (for example datetime.UTC, which the UP017 rule would suggest with py311).
+extend = "../pyproject.toml"
+target-version = "py310"

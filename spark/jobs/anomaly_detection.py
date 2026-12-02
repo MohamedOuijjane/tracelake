@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import argparse
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from pyspark.ml import Pipeline, PipelineModel
 from pyspark.ml.clustering import KMeans
@@ -98,7 +98,7 @@ def main() -> None:
     spark = get_spark("anomaly_detection")
     red = spark.read.format("hudi").load(args.red).dropna(subset=["service", *FEATURES])
 
-    end = datetime.now(UTC).replace(second=0, microsecond=0)
+    end = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     score_start = end - timedelta(minutes=SCORE_WINDOW_MINUTES)
     train_start = end - timedelta(days=args.train_days)
     minute = F.col("minute")
