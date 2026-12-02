@@ -33,24 +33,22 @@ up-full: env ## Start the full profile (core + services, Airflow, Trino, Grafana
 
 # Starts only what is missing. It never rebuilds or recreates running containers, so a Bronze
 # job running on the Spark cluster survives. Run make up-full first to rebuild after a change.
-#   stack down: start the whole demo profile once, init jobs included, like a first start
-#   stack up:   start only the long-running services that are not running, then k6, all with
-#               --no-deps, so the one-shot init jobs (airflow-init, kafka-init, minio-init) do
-#               not run again against the live stack
+#   1. stack down only: start the long-running services with their dependencies, so the
+#      one-shot init jobs (airflow-init, kafka-init, minio-init) run once, like a first start
+#   2. start the long-running services that are not running and wait until all are healthy,
+#      with --no-deps so the init jobs do not run again against a live stack
+#   3. recreate k6, a batch job, so K6_VUS and K6_DURATION from the command line apply
+#      (K6_DURATION=15m make demo); an existing k6 container would keep its old settings
+DEMO_SERVICES = $(filter-out k6,$(call LONG_RUNNING,$(DEMO)))
 demo: env ## Start the full profile plus the k6 load generator, without recreating running containers
-	@running="$$($(DEMO) ps --status running --services 2>/dev/null)"; \
-	if [ -z "$$running" ]; then \
-	  echo "demo: stack is down, starting the demo profile"; \
-	  set -x; $(DEMO) up -d --no-recreate; \
-	else \
-	  missing=""; \
-	  for s in $(filter-out k6,$(call LONG_RUNNING,$(DEMO))); do \
-	    grep -qx "$$s" <<< "$$running" || missing="$$missing $$s"; \
-	  done; \
-	  set -x; \
-	  if [ -n "$$missing" ]; then $(DEMO) up -d --wait --no-deps --no-recreate $$missing; fi; \
-	  $(DEMO) up -d --no-deps --no-recreate k6; \
-	fi
+	@services="$(DEMO_SERVICES)"; \
+	if [ -z "$$($(DEMO) ps --status running --services 2>/dev/null)" ]; then \
+	  echo "demo: stack is down, starting it with its init jobs"; \
+	  (set -x; $(DEMO) up -d --no-recreate $$services); \
+	fi; \
+	set -x; \
+	$(DEMO) up -d --wait --no-deps --no-recreate $$services; \
+	$(DEMO) up -d --no-deps --force-recreate k6
 
 down: ## Stop all containers, keep volumes
 	$(ALL) down
