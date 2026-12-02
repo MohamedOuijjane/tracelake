@@ -13,11 +13,19 @@ shift
 
 # Keep in sync with spark/common/spark_session.py
 PACKAGES="org.apache.hudi:hudi-spark3.5-bundle_2.12:1.0.2,org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.5,org.apache.hadoop:hadoop-aws:3.3.4"
+# The Hudi bundle must also be on the driver and executor class path. Loaded only through
+# --packages, its classes sit in a child class loader that Avro does not see, and reading a
+# Hudi log file with a delete block (MoR tables, and the metadata table of every table) fails
+# with "GenericData$Record cannot be cast to HoodieDeleteRecordList". --packages puts the jar
+# in the ivy cache, the spark-ivy volume mounted on spark-master and spark-worker.
+HUDI_BUNDLE_JAR=/tmp/.ivy2/jars/org.apache.hudi_hudi-spark3.5-bundle_2.12-1.0.2.jar
 
 exec "${SPARK_HOME:-/opt/spark}/bin/spark-submit" \
   --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" \
   --packages "$PACKAGES" \
   --conf spark.jars.ivy=/tmp/.ivy2 \
+  --conf spark.driver.extraClassPath="$HUDI_BUNDLE_JAR" \
+  --conf spark.executor.extraClassPath="$HUDI_BUNDLE_JAR" \
   --conf spark.cores.max="${SPARK_CORES_MAX:-1}" \
   --conf spark.executor.memory="${SPARK_EXECUTOR_MEMORY:-1g}" \
   --conf spark.driver.memory="${SPARK_DRIVER_MEMORY:-768m}" \
