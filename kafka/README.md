@@ -5,7 +5,7 @@ Single Kafka 3.9.1 broker in KRaft mode (no ZooKeeper). Auto topic creation is o
 | Topic | Partitions | Retention | Producer |
 |---|---|---|---|
 | `otel.traces` | 6 | 3 days | OTel Collector |
-| `otel.traces.dlq` | 3 | 7 days | Spark Bronze job, records it cannot parse |
+| `otel.traces.dlq` | 3 | 7 days | Planned: records the Spark jobs cannot parse (no producer yet) |
 | `otel.metrics` | 3 | 3 days | OTel Collector |
 | `otel.logs` | 3 | 1 day | OTel Collector |
 | `alerts` | 1 | 7 days | `anomaly_detection.py` |
@@ -14,9 +14,11 @@ Single Kafka 3.9.1 broker in KRaft mode (no ZooKeeper). Auto topic creation is o
 
 ## Dead letter topic
 
-`otel.traces.dlq` holds the `otel.traces` messages that the Spark Bronze job cannot parse. The job writes them there with the error reason and keeps going, instead of stopping the stream on one bad record. They can then be inspected and replayed.
+`otel.traces.dlq` is meant to hold the `otel.traces` messages that the Spark jobs cannot parse, with the error reason, so one bad record does not stop the stream and it can be inspected and replayed.
 
-Each DLQ message is one JSON object:
+Today nothing writes to it: the Bronze job keeps every message as is, and the Silver job writes the spans it rejects to `s3a://silver/quarantine/spans` (Parquet). Publishing them to this topic is still a TODO in `spark/jobs/silver_spans.py`.
+
+The agreed message format is one JSON object:
 
 | Field | Content |
 |---|---|
@@ -27,14 +29,16 @@ Each DLQ message is one JSON object:
 | `source_offset` | Offset of the original message |
 | `timestamp` | When the job rejected it, UTC ISO 8601 |
 
-This folder only creates the topic. Writing to it is done by the Bronze job and is owned by the processing layer (`spark/`).
+This folder only creates the topic. Writing to it belongs to the processing layer (`spark/`).
 
 | Command | What it does |
 |---|---|
 | `make bad-message` | Sends one non JSON message to `otel.traces` to exercise the DLQ path |
-| `make dlq-peek` | Prints the last 10 messages of `otel.traces.dlq`, with their timestamps, using [dlq-peek.sh](dlq-peek.sh) |
+| `make dlq-peek` | Prints the last 10 messages of `otel.traces.dlq`, with their timestamps, using [dlq-peek.sh](dlq-peek.sh). Empty until a job writes to the topic |
 
-Read from the host:
+Browse topics and messages in Kafka UI at http://localhost:8085 (cluster `tracelake`, full profile). Host clients connect to `localhost:9094`, containers to `kafka:9092`.
+
+Read from the command line:
 
 ```
 docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \

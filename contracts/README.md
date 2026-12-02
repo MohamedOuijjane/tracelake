@@ -5,9 +5,9 @@ Avro schemas for the rows we store after flattening OTLP data. They are the agre
 | File | Table | Key |
 |---|---|---|
 | [span.avsc](span.avsc) | `silver.spans` | `trace_id` + `span_id` |
-| [metric.avsc](metric.avsc) | `silver.metrics` | `service` + `metric_name` + `ts` + attributes hash |
+| [metric.avsc](metric.avsc) | `silver.metrics` (not written yet) | `service` + `metric_name` + `ts` + attributes hash |
 
-Kafka topics carry raw OTLP JSON from the collector, not these schemas. The mapping happens in Silver:
+Kafka topics carry raw OTLP JSON from the collector, not these schemas. The mapping happens in Silver (`spark/jobs/silver_spans.py`), which also adds `end_ts`, `ingest_ts` and the `date` partition:
 
 | Contract field | OTLP JSON path |
 |---|---|
