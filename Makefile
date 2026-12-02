@@ -15,21 +15,27 @@ help: ## List targets
 env:
 	@test -f .env || (cp .env.example .env && echo "created .env from .env.example")
 
-# Init jobs (kafka-init, minio-init, airflow-init) exit when done, and "up --wait" treats any
-# exit as a failure. So we start everything, then wait on the long-running services only.
-CORE_SERVICES := kafka minio spark-master spark-worker
-FULL_SERVICES := $(CORE_SERVICES) otel-collector kafka-ui toxiproxy gateway airflow-webserver airflow-scheduler trino grafana
+# Start in two steps. The first "up" starts everything, including the one-shot init jobs
+# (kafka-init, minio-init, airflow-init), which exit when done. The second waits until every
+# long-running service is healthy. It uses --no-deps so it does not start the init jobs a
+# second time: without it, compose re-ran them during the wait (db migrate, topic and bucket
+# creation against the live stack), which made the wait timing dependent.
+# The service lists are read from compose, so a new service is waited on automatically.
+LONG_RUNNING = $(shell $(1) config --services 2>/dev/null | grep -v -- '-init$$')
 
 up: env ## Start the core profile (Kafka, MinIO, Spark)
 	$(CORE) up -d
-	$(CORE) up -d --wait --no-recreate $(CORE_SERVICES)
+	$(CORE) up -d --wait --no-deps --no-recreate $(call LONG_RUNNING,$(CORE))
 
-up-full: env ## Start the full profile (core + services, Airflow, Trino, Grafana)
+up-full: env ## Start the full profile (core + services, Airflow, Trino, Grafana), rebuilding images
 	$(FULL) up -d --build
-	$(FULL) up -d --wait --no-recreate $(FULL_SERVICES)
+	$(FULL) up -d --wait --no-deps --no-recreate $(call LONG_RUNNING,$(FULL))
 
-demo: env ## Start the full profile plus the k6 load generator
-	$(DEMO) up -d --build
+# Starts only what is missing (k6, and the full profile if it is not up). It never rebuilds or
+# recreates running containers, so a Bronze job running on the Spark cluster survives.
+# Run make up-full first to rebuild images after a code change.
+demo: env ## Start the full profile plus the k6 load generator, without recreating running containers
+	$(DEMO) up -d --no-recreate
 
 down: ## Stop all containers, keep volumes
 	$(ALL) down

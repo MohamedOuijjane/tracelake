@@ -49,6 +49,8 @@ docker compose exec spark-master bash /opt/tracelake/spark/submit.sh silver_serv
 docker compose exec spark-master bash /opt/tracelake/spark/submit.sh root_cause
 ```
 
+`submit.sh` resolves the Kafka, Hudi and S3A packages into `/tmp/.ivy2`, which is the `spark-ivy` docker volume shared by `spark-master` and `spark-worker`. The first job after a new volume downloads them (about 860 MB, around 5 minutes); later starts read them from the volume, even after `make down` or a rebuild. `make clean` removes the volume.
+
 ## Tests
 
 Tests run Spark in local mode without Hudi or S3 jars. Java 17 is required.

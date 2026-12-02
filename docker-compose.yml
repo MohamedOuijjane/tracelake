@@ -156,7 +156,7 @@ services:
 
   spark-master:
     image: tracelake-spark:3.5.5
-    build: &spark-build
+    build:
       context: ./spark
     profiles: *core-profiles
     hostname: spark-master
@@ -169,6 +169,8 @@ services:
       - "7077:7077"
     volumes:
       - ./spark:/opt/tracelake/spark:ro
+      # Ivy cache of spark-submit --packages, kept across restarts (see spark/submit.sh).
+      - spark-ivy:/tmp/.ivy2
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8080"]
       interval: 10s
@@ -187,8 +189,10 @@ services:
     networks: [tracelake]
 
   spark-worker:
+    # Same image as spark-master, built once there. Building the same tag from two services
+    # made two parallel builds race for it, and the next "up --build" then recreated both
+    # Spark containers, killing running jobs.
     image: tracelake-spark:3.5.5
-    build: *spark-build
     profiles: *core-profiles
     command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
     environment:
@@ -200,6 +204,8 @@ services:
       - "8083:8081"
     volumes:
       - ./spark:/opt/tracelake/spark:ro
+      # Ivy cache of spark-submit --packages, kept across restarts (see spark/submit.sh).
+      - spark-ivy:/tmp/.ivy2
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8081"]
       interval: 10s
@@ -679,3 +685,4 @@ volumes:
   airflow-logs:
   grafana-data:
   hive-metastore-db-data:
+  spark-ivy:
