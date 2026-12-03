@@ -5,10 +5,9 @@ starting a new Spark application (about 40 seconds) per job, so the chain keeps 
 traffic while the Bronze stream runs beside it.
 
 Each cycle publishes the anomaly alerts to Kafka and appends the root cause result as one JSON
-line to --detections inside --data-dir, the input of evaluate_incidents.py. The data directory
-belongs to the job: it is created readable by its owner only under the data root
-(TRACELAKE_DATA_ROOT, default /var/lib/tracelake), and --data-dir and --detections must stay inside
-the root and the data directory.
+line to --detections, the input of evaluate_incidents.py. The job writes only to its data
+directory, pipeline_loop under the data root (TRACELAKE_DATA_ROOT, default /var/lib/tracelake),
+created readable by its owner only, and --detections must name a file inside it.
 
 Run: bash /opt/tracelake/spark/submit.sh pipeline_loop
 """
@@ -32,27 +31,22 @@ DATA_DIR_MODE = 0o700
 DATA_ROOT = os.getenv("TRACELAKE_DATA_ROOT", "/var/lib/tracelake")
 
 
-def _inside(base: str, name: str, option: str) -> str:
-    """Resolve name under base, links included, and refuse a result outside base."""
-    path = os.path.realpath(os.path.join(base, name))
-    if os.path.commonpath((base, path)) != base:
-        raise ValueError(f"{option} must stay inside {base}, got {name!r}")
-    return path
+DATA_DIR_NAME = "pipeline_loop"
 
 
-def prepare_data_dir(name: str, root: str = DATA_ROOT) -> str:
+def prepare_data_dir(root: str = DATA_ROOT) -> str:
     """Create the job's data directory under root (owner only) and return its resolved path."""
-    base = _inside(os.path.realpath(root), name, "--data-dir")
+    base = os.path.join(os.path.realpath(root), DATA_DIR_NAME)
     os.makedirs(base, mode=DATA_DIR_MODE, exist_ok=True)
     os.chmod(base, DATA_DIR_MODE)
     return base
 
 
 def detections_file(base: str, name: str) -> str:
-    """Resolve --detections to a file inside base."""
-    path = _inside(base, name, "--detections")
-    if path == base:
-        raise ValueError(f"--detections must stay inside {base} and name a file, got {name!r}")
+    """Resolve --detections inside base. Refuse a path that leaves it, also through a link."""
+    path = os.path.realpath(os.path.join(base, name))
+    if path == base or os.path.commonpath((base, path)) != base:
+        raise ValueError(f"--detections must name a file inside {base}, got {name!r}")
     return path
 
 
@@ -131,14 +125,9 @@ def main() -> None:
     p.add_argument("--cycles", type=int, default=0, help="Stop after N cycles; 0 runs forever")
     p.add_argument("--since-minutes", type=int, default=5)
     p.add_argument(
-        "--data-dir",
-        default="pipeline_loop",
-        help="Directory under TRACELAKE_DATA_ROOT, owned by the job, for its output files",
-    )
-    p.add_argument(
         "--detections",
         default="detections.jsonl",
-        help="File inside --data-dir that receives one JSON line per cycle",
+        help="File inside the data directory that receives one JSON line per cycle",
     )
     p.add_argument("--bronze", default="s3a://bronze/otel_traces")
     p.add_argument("--spans", default="s3a://silver/spans")
@@ -157,7 +146,7 @@ def main() -> None:
         help="Register Silver and Gold in Hive over Thrift (thrift://lakehouse-metastore:9083)",
     )
     args = p.parse_args()
-    detections = detections_file(prepare_data_dir(args.data_dir), args.detections)
+    detections = detections_file(prepare_data_dir(), args.detections)
 
     spark = get_spark("pipeline_loop")
     spark.sparkContext.setLogLevel("ERROR")
