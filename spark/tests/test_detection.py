@@ -98,3 +98,15 @@ def test_error_burst_raises_an_alert_and_lower_latency_does_not(spark):
     scores = z_score(_red(spark, _baseline(base)), _red(spark, recent))
     alerts = alert_rows(scores, 3.0, "zscore").collect()
     assert [a.minute for a in alerts] == [base + timedelta(minutes=40)]
+
+
+def test_past_incidents_in_history_do_not_hide_a_new_one(spark):
+    # 20% of the training minutes come from an earlier 2 second incident.
+    base = datetime(2026, 11, 9, 10, 0)
+    train = _baseline(base) + [
+        ("orders", base + timedelta(minutes=100 + i), 1.0, 0.0, 40.0, 2250.0, 2400.0)
+        for i in range(8)
+    ]
+    recent = [("orders", base + timedelta(minutes=200), 1.0, 0.0, 40.0, 2280.0, 2400.0)]
+    scores = z_score(_red(spark, train), _red(spark, recent))
+    assert alert_rows(scores, 3.0, "zscore").count() == 1

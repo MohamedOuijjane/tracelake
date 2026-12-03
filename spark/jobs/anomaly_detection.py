@@ -4,9 +4,10 @@ Fit a KMeans model and a z-score baseline for each service using historical
 minutes. Score recent completed minutes and publish alerts to Kafka.
 
 An alert needs a worse service health, not just an unusual minute: the p95 latency or the
-error rate must rise above the service baseline by z-threshold standard deviations and by a
-minimum amount (MIN_INCREASE). A traffic peak with normal latency and errors (the F5 control)
-moves request_rate and the KMeans distance but raises no alert.
+error rate must rise above the service baseline (median of the training minutes) by
+z-threshold robust deviations and by a minimum amount (MIN_INCREASE). A traffic peak with
+normal latency and errors (the F5 control) moves request_rate and the KMeans distance but
+raises no alert.
 
 Run: bash /opt/tracelake/spark/submit.sh anomaly_detection --train-days 7
 """
@@ -65,25 +66,43 @@ def score(model: PipelineModel, df: DataFrame) -> DataFrame:
 MIN_INCREASE = {"p95_ms": 100.0, "error_rate": 0.05}
 
 
-def z_score(train: DataFrame, recent: DataFrame) -> DataFrame:
-    """Score each point by its largest upward z-score on the health features.
+# Scales the median absolute deviation to a standard deviation for normal data.
+MAD_SCALE = 1.4826
 
-    Only increases count, and only when they reach MIN_INCREASE: lower latency or fewer
-    errors are not anomalies, and traffic volume alone is not a health problem.
+
+def z_score(train: DataFrame, recent: DataFrame) -> DataFrame:
+    """Score each point by its largest upward robust z-score on the health features.
+
+    The baseline is the median and the median absolute deviation of the training minutes,
+    not the mean and standard deviation: the history holds earlier incidents (for example
+    past chaos runs), and a few minutes at 2 seconds would raise the mean and the deviation
+    enough to hide the next incident. Only increases count, and only when they reach
+    MIN_INCREASE: lower latency or fewer errors are not anomalies, and traffic volume alone
+    is not a health problem.
     """
-    stats = train.groupBy("service").agg(
+    centers = train.groupBy("service").agg(
         F.count("*").alias("sample_count"),
-        *[F.avg(name).alias(f"mean_{name}") for name in MIN_INCREASE],
-        *[F.stddev_samp(name).alias(f"std_{name}") for name in MIN_INCREASE],
+        *[F.percentile_approx(name, 0.5).alias(f"median_{name}") for name in MIN_INCREASE],
     )
+    spreads = (
+        train.join(centers, "service")
+        .groupBy("service")
+        .agg(
+            *[
+                F.percentile_approx(F.abs(F.col(name) - F.col(f"median_{name}")), 0.5).alias(
+                    f"mad_{name}"
+                )
+                for name in MIN_INCREASE
+            ]
+        )
+    )
+    stats = centers.join(spreads, "service").where(F.col("sample_count") >= 2)
     distances = []
     for name, minimum in MIN_INCREASE.items():
-        increase = F.col(name) - F.col(f"mean_{name}")
-        z = increase / F.greatest(F.col(f"std_{name}"), F.lit(1e-9))
+        increase = F.col(name) - F.col(f"median_{name}")
+        z = increase / F.greatest(F.col(f"mad_{name}") * MAD_SCALE, F.lit(1e-9))
         distances.append(F.when(increase >= minimum, z).otherwise(F.lit(0.0)))
-    return recent.join(stats.where(F.col("sample_count") >= 2), "service", how="inner").withColumn(
-        "distance", F.greatest(*distances)
-    )
+    return recent.join(stats, "service", how="inner").withColumn("distance", F.greatest(*distances))
 
 
 def alert_rows(scores: DataFrame, threshold: float, detector: str) -> DataFrame:
