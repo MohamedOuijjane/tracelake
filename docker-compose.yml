@@ -186,9 +186,11 @@ services:
       resources:
         limits:
           # Drivers run here (client mode): the Bronze stream (512m heap) and one batch job
-          # (768m heap), each with JVM and Python overhead, beside the master (512m heap).
-          # With 1536m the second driver was killed by the OOM killer.
-          memory: 2560m
+          # (768m heap) beside the master (512m heap). A driver JVM uses 600 to 700 MB more
+          # than its heap (metaspace, thread stacks): measured 1.4 GB for pipeline_loop and
+          # 0.55 GB for Bronze. With 1536m the second driver was killed by the OOM killer, and
+          # 2560m left no headroom for a long-running loop (see spark/README.md).
+          memory: 3072m
     networks: [tracelake]
 
   spark-worker:
