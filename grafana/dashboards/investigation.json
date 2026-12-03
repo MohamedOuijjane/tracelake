@@ -1,0 +1,22 @@
+{
+  "uid": "investigation",
+  "title": "Investigation",
+  "schemaVersion": 39,
+  "timezone": "utc",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Service call graph",
+      "type": "nodeGraph",
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 12 },
+      "datasource": { "type": "trino-datasource", "uid": "trino" },
+      "targets": [
+        {
+          "refId": "edges",
+          "format": 1,
+          "rawSQL": "SELECT concat(caller, '->', callee) AS id, caller AS source, callee AS target, call_count AS mainstat, p95_ms AS secondarystat FROM hudi.gold.dependency_graph WHERE \"date\" = (SELECT max(\"date\") FROM hudi.gold.dependency_graph)"
+        }
+      ]
+    }
+  ]
+}
