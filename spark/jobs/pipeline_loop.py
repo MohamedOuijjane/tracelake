@@ -45,9 +45,28 @@ def cycle(spark: SparkSession, args: argparse.Namespace) -> dict:
         args.quarantine,
         None,
         since,
+        args.hive_metastore_uri,
     )
-    step("service_calls", silver_service_calls.run, spark, args.spans, args.calls, None, since)
-    step("gold", gold_red_metrics.run, spark, args.spans, args.red, None, since)
+    step(
+        "service_calls",
+        silver_service_calls.run,
+        spark,
+        args.spans,
+        args.calls,
+        None,
+        since,
+        args.hive_metastore_uri,
+    )
+    step(
+        "gold",
+        gold_red_metrics.run,
+        spark,
+        args.spans,
+        args.red,
+        None,
+        since,
+        args.hive_metastore_uri,
+    )
 
     def detect_and_publish():
         red = spark.read.format("hudi").load(args.red)
@@ -85,6 +104,10 @@ def main() -> None:
     p.add_argument("--z-threshold", type=float, default=3.0)
     p.add_argument("--bootstrap", default=os.getenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092"))
     p.add_argument("--alerts-topic", default="alerts")
+    p.add_argument(
+        "--hive-metastore-uri",
+        help="Register Silver and Gold in Hive over Thrift (thrift://lakehouse-metastore:9083)",
+    )
     args = p.parse_args()
 
     spark = get_spark("pipeline_loop")
