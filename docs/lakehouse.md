@@ -45,11 +45,16 @@ configuration directory is mode 0700 and its generated XML is 0600. The startup
 script and JDBC jar are root-owned, read-only files, with traversable parent
 directories. No insecure TLS verification bypass is used.
 
-Trino is available on port **8084**, with its own `hudi` catalog pointing at
+Trino is available on host port **8084** by default, with its own `hudi` catalog pointing at
 `thrift://lakehouse-metastore:9083`. Existing Trino on port 8082 continues to
 use the original catalog. Dashboard connections must use the compatible Trino
 endpoint to see these registrations; this change does not modify Grafana or
 Ali's existing SQL contracts.
+
+Set `LAKEHOUSE_TRINO_PORT` to an available host port before Compose startup if
+8084 is occupied (for example, `$env:LAKEHOUSE_TRINO_PORT='18084'` in PowerShell).
+Containers should use the unique compatible alias `http://lakehouse-trino:8080`,
+not the shared `trino` service alias. Grafana provisioning remains owned by Ali.
 
 ## Write the three tables
 
