@@ -2,3 +2,5 @@
 # (for example datetime.UTC, which the UP017 rule would suggest with py311).
 extend = "../pyproject.toml"
 target-version = "py310"
+# Sort imports like the root configuration (source root at the repository root).
+src = [".."]

@@ -1,7 +1,6 @@
 """A Silver run refused by the Hive Sync checks writes nothing, not even quarantine rows."""
 
 import pytest
-
 from jobs.silver_spans import run
 
 

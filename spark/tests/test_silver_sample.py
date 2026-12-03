@@ -5,7 +5,6 @@ import re
 from pathlib import Path
 
 import pytest
-
 from jobs.gold_red_metrics import red_metrics
 from jobs.silver_spans import deduplicate_spans, flatten_spans, split_valid
 
