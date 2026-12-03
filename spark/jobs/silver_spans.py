@@ -1,4 +1,4 @@
-"""Silver spans: Bronze OTLP JSON -> one row per span -> Hudi MoR upsert.
+﻿"""Silver spans: Bronze OTLP JSON -> one row per span -> Hudi MoR upsert.
 
 Skeleton. Parsing and the Hudi write work; incremental reads are a TODO.
 
@@ -13,6 +13,7 @@ from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
+from common.hudi import hive_sync_options, trino_table_options
 from common.spark_session import get_spark
 
 ATTR = T.StructType(
@@ -180,6 +181,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--output", default="s3a://silver/spans")
     p.add_argument("--quarantine", default=QUARANTINE_PATH)
     p.add_argument("--date", help="Process one Bronze date partition (yyyy-MM-dd)")
+    p.add_argument("--hive-metastore-uri", help="Register the output table in Hive over Thrift")
     return p.parse_args()
 
 
@@ -193,9 +195,13 @@ def main() -> None:
     valid, quarantine = split_valid(spans)
     # TODO: also publish quarantined rows to the otel.traces.dlq topic.
     quarantine.write.mode("append").parquet(args.quarantine)
-    deduplicate_spans(valid).write.format("hudi").options(**HUDI_OPTIONS).mode("append").save(
-        args.output
+    table_options = trino_table_options(spark, args.output, args.hive_metastore_uri)
+    sync_options = hive_sync_options(
+        args.hive_metastore_uri, "silver", HUDI_OPTIONS["hoodie.table.name"], read_optimized=True
     )
+    deduplicate_spans(valid).write.format("hudi").options(
+        **HUDI_OPTIONS, **table_options, **sync_options
+    ).mode("append").save(args.output)
     # TODO: read only new Bronze files (track last processed Kafka offsets or file times).
 
 

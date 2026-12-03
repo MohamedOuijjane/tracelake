@@ -48,8 +48,16 @@ docker compose --profile full exec trino trino --execute "SHOW SCHEMAS FROM hudi
 
 A fresh Metastore should return at least `default` and `information_schema`.
 
-## Next steps
+## Hive Sync compatibility
 
-The Spark Silver Hudi jobs must register and synchronize their table metadata with this Hive Metastore. Once the `silver.spans` table is populated and registered, it can be queried through Trino.
+Hive 4.0.1 removed the `get_table` Thrift method used by the Hive client
+bundled with the current Spark/Hudi writer. The Hudi commit to MinIO can
+succeed before Hive Sync raises `Invalid method name: 'get_table'`. A Trino
+schema listing can still succeed because Trino uses a different client.
+See the [upstream Hudi issue](https://github.com/apache/hudi/issues/18671).
 
-**Note:** Successful `SHOW SCHEMAS` execution validates Metastore connectivity but does not yet validate reads from populated Hudi tables.
+## Query populated Hudi tables
+
+With a compatible metastore, follow the [Hudi registration guide](../hudi/README.md#register-and-query-silver-and-gold)
+to write Silver and Gold data, synchronize table metadata, and verify the
+registered tables with Trino SQL.
