@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import subprocess
+from collections.abc import Sequence
 from datetime import timedelta
 from urllib.request import Request, urlopen
 
@@ -18,7 +21,21 @@ DEFAULT_ARGS = {
     "retry_delay": timedelta(minutes=5),
 }
 
-SPARK_SUBMIT = "docker compose exec -T spark-master bash /opt/tracelake/spark/submit.sh"
+SPARK_SUBMIT = "/opt/tracelake/spark/submit.sh"
+
+
+def run_spark_job(job: str, arguments: Sequence[str]) -> None:
+    """Submit a Python job from the scheduler to the existing Spark cluster."""
+    spark = BaseHook.get_connection("tracelake_spark")
+    minio = BaseHook.get_connection("tracelake_minio")
+    environment = {
+        **os.environ,
+        "SPARK_MASTER_URL": f"{spark.host}:{spark.port}",
+        "S3_ENDPOINT": minio.extra_dejson["endpoint_url"],
+        "MINIO_ROOT_USER": minio.login,
+        "MINIO_ROOT_PASSWORD": minio.password,
+    }
+    subprocess.run(["bash", SPARK_SUBMIT, job, *arguments], env=environment, check=True)
 
 
 def todo(step: str, **_context) -> None:

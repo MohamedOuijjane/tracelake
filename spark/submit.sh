@@ -20,8 +20,9 @@ PACKAGES="org.apache.hudi:hudi-spark3.5-bundle_2.12:1.0.2,org.apache.spark:spark
 # --packages, its classes sit in a child class loader that Avro does not see, and reading a
 # Hudi log file with a delete block (MoR tables, and the metadata table of every table) fails
 # with "GenericData$Record cannot be cast to HoodieDeleteRecordList". --packages puts the jar
-# in the ivy cache, the spark-ivy volume mounted on spark-master and spark-worker.
-HUDI_BUNDLE_JAR=/tmp/.ivy2/jars/org.apache.hudi_hudi-spark3.5-bundle_2.12-1.0.2.jar
+# in the Ivy cache. Executors use the volume shared with spark-master.
+HUDI_BUNDLE_NAME=org.apache.hudi_hudi-spark3.5-bundle_2.12-1.0.2.jar
+DRIVER_IVY_DIR="${SPARK_DRIVER_IVY_DIR:-/tmp/.ivy2}"
 
 # glibc gives each thread group its own malloc arena; Spark and Hudi start hundreds of threads,
 # so a driver JVM grew 700 MB past its heap. Two arenas keep driver and executors close to it.
@@ -30,9 +31,9 @@ export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 exec "${SPARK_HOME:-/opt/spark}/bin/spark-submit" \
   --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" \
   --packages "$PACKAGES" \
-  --conf spark.jars.ivy=/tmp/.ivy2 \
-  --conf spark.driver.extraClassPath="$HUDI_BUNDLE_JAR" \
-  --conf spark.executor.extraClassPath="$HUDI_BUNDLE_JAR" \
+  --conf spark.jars.ivy="$DRIVER_IVY_DIR" \
+  --conf spark.driver.extraClassPath="$DRIVER_IVY_DIR/jars/$HUDI_BUNDLE_NAME" \
+  --conf spark.executor.extraClassPath="/tmp/.ivy2/jars/$HUDI_BUNDLE_NAME" \
   --conf spark.cores.max="${SPARK_CORES_MAX:-1}" \
   --conf spark.executorEnv.MALLOC_ARENA_MAX="$MALLOC_ARENA_MAX" \
   --conf spark.executor.memory="${SPARK_EXECUTOR_MEMORY:-768m}" \

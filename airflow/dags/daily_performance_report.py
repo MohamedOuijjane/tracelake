@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import csv
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from io import StringIO
 
 from _common import DEFAULT_ARGS, query_trino, todo
@@ -15,7 +15,7 @@ from airflow.operators.python import PythonOperator
 
 def build_daily_report(data_interval_start: datetime) -> dict[str, str]:
     """Render one daily RED summary per service."""
-    report_date = data_interval_start.astimezone(UTC).date().isoformat()
+    report_date = data_interval_start.astimezone(timezone.utc).date().isoformat()
     rows = query_trino(f"""
         SELECT
             service,

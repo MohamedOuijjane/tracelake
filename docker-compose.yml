@@ -529,7 +529,21 @@ services:
 
   airflow-scheduler:
     <<: *airflow-common
+    image: tracelake-airflow-scheduler:2.10.5
+    build:
+      context: ./airflow
+      dockerfile: Dockerfile.scheduler
     command: scheduler
+    environment:
+      <<: *airflow-environment
+      PYTHONPATH: /opt/tracelake/spark
+      PYSPARK_PYTHON: python3
+      SPARK_LOCAL_HOSTNAME: airflow-scheduler
+      SPARK_DRIVER_IVY_DIR: /tmp/tracelake-ivy
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - airflow-logs:/opt/airflow/logs
+      - ./spark:/opt/tracelake/spark:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8974/health"]
       interval: 30s
@@ -542,7 +556,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1g
+          memory: 2g
 
   # ---------------------------------------------------------------- full: Hive Metastore database
 
