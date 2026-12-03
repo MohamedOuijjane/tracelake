@@ -46,7 +46,7 @@ services:
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
-    ports: ['8084:8080']
+    ports: ['${LAKEHOUSE_TRINO_PORT:-8084}:8080']
     volumes:
       - ./trino/catalog/hudi-hive3.properties:/etc/trino/catalog/hudi.properties:ro
     mem_limit: 1500m
@@ -59,7 +59,9 @@ services:
       timeout: 10s
       retries: 20
       start_period: 30s
-    networks: [tracelake]
+    networks:
+      tracelake:
+        aliases: [lakehouse-trino]
   spark:
     image: tracelake-spark:3.5.5
     build:
