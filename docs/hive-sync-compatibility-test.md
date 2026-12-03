@@ -38,8 +38,8 @@ successful storage commit. A retry must account for already committed Hudi data.
 Trino SHOW SCHEMAS FROM hudi returned default and information_schema before the probe.
 No successful Trino SELECT, repeated-write or compaction verification is claimed.
 
-Full log preserved outside the repository at:
-C:\Users\X-ONE\AppData\Local\Temp\tracelake-hive-sync-backup-20261203-005951\compatibility-probe.log
+Full logs are retained outside the repository and are not required for reproduction.
+(Full logs retained outside the repository; not needed for reproduction.)
 
 Upstream matching report: https://github.com/apache/hudi/issues/18671
 
@@ -170,3 +170,34 @@ Full runtime/test logs are preserved beside the original backup. See
 [lakehouse.md](lakehouse.md) for deployment, columns and reproducible commands.
 
 Final Trino total/distinct-key counts were 4/4 for spans, 2/2 for service_calls, and 2/2 for red_metrics: no duplicate keys.
+
+## Final delivery review
+
+The latest fetched `origin/develop` is `099b8cf` and is an ancestor of this feature;
+no develop merge or conflict resolution is required. The original three commits
+are limited to Storage/Lakehouse code, tests, deployment and documentation.
+
+The delivery review removed workstation-specific paths and changed the test
+launcher to use `lakehouse/compose.hive3.yml` and a caller-provided ignored `.env`.
+Its default cache belongs to the Compose project and can start empty. It no
+longer inspects manually named containers or requires the original experiment's
+cache/configuration. Cross-platform direct Compose commands are documented.
+
+The supported URI is deliberately fail-closed: only
+`thrift://lakehouse-metastore:9083` is accepted when sync is enabled. The original
+Hive 4 endpoint and unknown endpoints are rejected before Hudi filesystem access.
+The original Hive 4 Compose configuration remains unchanged.
+
+Focused regressions and the complete Spark suite: **20 passed in 47.41 seconds**.
+Repository-wide Ruff lint and format checks passed. Existing transformation
+functions and dashboard/report SQL contracts remain unchanged.
+
+Portable launcher verification: `tracelake-delivery-review-20261203` used the
+committed Compose Spark service with a newly created, empty project-managed
+`tracelake-lakehouse-review_spark-ivy` volume. All pinned Maven dependencies
+were downloaded without the experiment cache. The three-table replay exited 0:
+spans 4, service_calls 2, red_metrics 2; both Silver snapshot/read-optimized
+values remained 200 ms. No manually named MinIO inspection or temporary
+configuration was used. Active runtime-secret checks against all three original
+milestone commits and final delivery files found zero matches. No generated
+data or log artifacts are part of the source diff.

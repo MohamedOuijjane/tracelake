@@ -8,7 +8,7 @@ See [recorded compatibility results](hive-sync-compatibility-test.md).
 ## Start the compatible catalog
 
 Run from the feature worktree root. Supply your existing `.env` through
-`--env-file`; the example uses the main checkout's file without copying secrets.
+`--env-file`. On a fresh checkout, copy `.env.example` to `.env` and set the local credentials; keep `.env` untracked.
 MinIO and its initialized buckets must already be running on network `tracelake`.
 The opt-in stack creates its own PostgreSQL volume, `tracelake-lakehouse_hive3-db`.
 Never point it at the Hive 4 metadata database. The verified local stack uses
@@ -17,8 +17,10 @@ that running stack on this workstation. Run one compatible catalog stack on
 the shared network.
 
 ```powershell
-$envFile = 'C:/Users/X-ONE/Desktop/tracelake/.env'
+$envFile = '.env'
 $compose = 'lakehouse/compose.hive3.yml'
+# Fresh-machine prerequisites: creates only MinIO and initializes its buckets.
+docker compose --env-file $envFile --profile core up -d minio minio-init
 docker compose --env-file $envFile -f $compose build metastore
 docker compose --env-file $envFile -f $compose up -d metastore-db
 # Run ONCE, only on this fresh Hive 3 database:
@@ -55,7 +57,9 @@ docker compose --env-file $envFile -f $compose run --rm spark gold_red_metrics -
 
 The CLI flags also work with `spark/submit.sh` in an existing cluster that mounts
 this feature version of `spark`. A container mounting `develop` lacks those flags.
-Omitting the flag leaves registration disabled. New synced tables use Hudi table
+Omitting the flag leaves registration disabled. A non-empty URI must exactly equal
+`thrift://lakehouse-metastore:9083`; other endpoints, including the original Hive 4
+service, fail before Hudi storage access. No unsupported-endpoint override is provided. New synced tables use Hudi table
 version 6 / timeline layout 1, understood by Trino 470. Existing tables retain
 their version and cannot auto-upgrade through these writers. Registration of
 an existing layout 2 table fails before writing: choose a fresh output and
@@ -121,21 +125,38 @@ Hudi commit, so inspect the table before retrying; do not delete its data.
 
 ## Reproduce the isolated integration test
 
-`lakehouse/compatibility/run-spark.ps1` launches a pinned local-mode Spark runtime,
-using credentials from the existing MinIO container without printing them. It
-mounts this feature worktree and retains Maven packages in a dedicated cache.
-Use a fresh disposable metastore: the harness registers canonical names there,
-and writes synthetic rows only under `s3a://silver/lakehouse_test_<RunId>/...`
-and `s3a://gold/lakehouse_test_<RunId>/...`.
+The committed Compose stack and Spark image are sufficient; no manually created
+containers, pre-existing dependency cache, external scripts or temporary files
+are required. Build `spark` using the command above. On a fresh disposable
+metastore, use one unique run ID for all phases. The harness registers canonical
+names there and writes synthetic rows only to `lakehouse_test_<RunId>` prefixes.
+Do not run it against a catalog already holding pipeline tables.
 
 ```powershell
-$uri = 'thrift://lakehouse-metastore:9083'
-./lakehouse/compatibility/run-spark.ps1 -RuntimeName lakehouse-initial-unique -RunId unique1 -MetastoreUri $uri -Phase initial
-# Wait for exit 0 and PHASE_PASSED before each subsequent phase:
-./lakehouse/compatibility/run-spark.ps1 -RuntimeName lakehouse-update-unique -RunId unique1 -MetastoreUri $uri -Phase update
-./lakehouse/compatibility/run-spark.ps1 -RuntimeName lakehouse-finish-unique -RunId unique1 -MetastoreUri $uri -Phase finish
+./lakehouse/compatibility/run-spark.ps1 -EnvFile .env -RuntimeName lakehouse-initial-unique -RunId unique1 -Phase initial
+docker wait lakehouse-initial-unique
+docker logs lakehouse-initial-unique
+# Proceed only after container exit code 0 and PHASE_PASSED:
+./lakehouse/compatibility/run-spark.ps1 -EnvFile .env -RuntimeName lakehouse-update-unique -RunId unique1 -Phase update
+./lakehouse/compatibility/run-spark.ps1 -EnvFile .env -RuntimeName lakehouse-finish-unique -RunId unique1 -Phase finish
 ```
 
+Wait for each phase before starting the next. The launcher obtains networking,
+credentials, source mounts and its persistent Ivy cache from committed Compose.
+Use `-ProjectName` to select an existing isolated test project. Maven packages
+are downloaded at the pinned versions when that project's cache is empty.
+
+Without PowerShell, run each phase directly using Docker Compose (replace the
+last argument with `update`, then `finish`, waiting for success each time):
+
+```bash
+docker compose --env-file .env -f lakehouse/compose.hive3.yml run --rm --no-deps \
+  --entrypoint /opt/spark/bin/spark-submit \
+  -e LAKEHOUSE_RUN_ID=unique1 -e HIVE_METASTORE_URI=thrift://lakehouse-metastore:9083 \
+  spark --master 'local[2]' --driver-memory 1g \
+  --packages org.apache.hudi:hudi-spark3.5-bundle_2.12:1.0.2,org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.5,org.apache.hadoop:hadoop-aws:3.3.4 \
+  --conf spark.jars.ivy=/tmp/.ivy2 /opt/tracelake/spark/tests/lakehouse_integration.py initial
+```
 `initial` uses existing OTLP flattening/validation/deduplication and the existing
 call-pairing and RED transformations. `update` modifies existing records and adds
 a second date partition. `finish` repeats the same data, asserts stable record

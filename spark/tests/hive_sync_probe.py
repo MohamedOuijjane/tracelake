@@ -15,7 +15,7 @@ spark = get_spark(
 )
 name = os.environ["PROBE_NAME"]
 output = "s3a://silver/" + name
-uri = os.environ.get("HIVE_METASTORE_URI", "thrift://hive-metastore:9083")
+uri = os.environ.get("HIVE_METASTORE_URI", "thrift://lakehouse-metastore:9083")
 df = spark.sql(
     "SELECT 'probe-trace' trace_id, 'probe-span' span_id, "
     "timestamp '2026-12-03 00:00:00' end_ts, '2026-12-03' date"
