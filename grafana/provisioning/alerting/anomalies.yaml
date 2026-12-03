@@ -1,0 +1,51 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: tracelake-anomalies
+    folder: tracelake
+    interval: 1m
+    rules:
+      - uid: tracelake-service-anomaly
+        title: TraceLake service anomaly
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: trino
+            relativeTimeRange: { from: 180, to: 0 }
+            model:
+              refId: A
+              format: 1
+              rawSQL: >-
+                WITH bounds AS (
+                  SELECT date_trunc('minute', CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp)) AS minute_end
+                ),
+                active_services AS (
+                  SELECT DISTINCT service
+                  FROM hudi.gold.red_metrics CROSS JOIN bounds
+                  WHERE minute >= minute_end - INTERVAL '2' MINUTE AND minute < minute_end
+                ),
+                recent_anomalies AS (
+                  SELECT service, COUNT(DISTINCT minute) AS anomaly_minutes
+                  FROM hudi.gold.anomalies CROSS JOIN bounds
+                  WHERE minute >= minute_end - INTERVAL '2' MINUTE AND minute < minute_end
+                  GROUP BY service
+                )
+                SELECT active_services.service, COALESCE(recent_anomalies.anomaly_minutes, 0) AS anomaly_minutes
+                FROM active_services LEFT JOIN recent_anomalies USING (service)
+          - refId: B
+            datasourceUid: __expr__
+            relativeTimeRange: { from: 0, to: 0 }
+            model:
+              refId: B
+              type: math
+              expression: "$A >= 2"
+        noDataState: NoData
+        execErrState: Error
+        for: 0s
+        isPaused: true
+        labels:
+          severity: critical
+        annotations:
+          summary: "Anomaly detected on {{ $labels.service }}"
+          description: "Both of the last two completed UTC minutes were marked abnormal."
