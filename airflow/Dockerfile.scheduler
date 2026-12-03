@@ -11,4 +11,4 @@ COPY --from=spark /opt/spark /opt/spark
 ENV SPARK_HOME=/opt/spark
 
 USER airflow
-RUN pip install --no-cache-dir numpy==1.26.4
+RUN pip install --no-cache-dir --only-binary=:all: numpy==1.26.4
