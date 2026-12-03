@@ -68,3 +68,33 @@ def test_z_score_flags_only_the_outlier_minute(spark):
     scores = z_score(spark.createDataFrame(train, columns), spark.createDataFrame(recent, columns))
     alerts = alert_rows(scores, 3.0, "zscore").collect()
     assert [a.minute for a in alerts] == [base + timedelta(minutes=41)]
+
+
+def _red(spark, rows):
+    return spark.createDataFrame(rows, ["service", "minute", *FEATURES])
+
+
+def _baseline(base):
+    return [
+        ("orders", base + timedelta(minutes=i), 1.0, 0.0, 40.0, 300.0 + 10 * (i % 3), 400.0)
+        for i in range(30)
+    ]
+
+
+def test_traffic_peak_alone_raises_no_alert(spark):
+    # F5 control: 12 times the requests, same latency and errors.
+    base = datetime(2026, 11, 9, 10, 0)
+    peak = [("orders", base + timedelta(minutes=40), 12.0, 0.0, 40.0, 310.0, 420.0)]
+    scores = z_score(_red(spark, _baseline(base)), _red(spark, peak))
+    assert alert_rows(scores, 3.0, "zscore").count() == 0
+
+
+def test_error_burst_raises_an_alert_and_lower_latency_does_not(spark):
+    base = datetime(2026, 11, 9, 10, 0)
+    recent = [
+        ("orders", base + timedelta(minutes=40), 1.0, 0.3, 40.0, 300.0, 400.0),
+        ("orders", base + timedelta(minutes=41), 1.0, 0.0, 10.0, 50.0, 60.0),
+    ]
+    scores = z_score(_red(spark, _baseline(base)), _red(spark, recent))
+    alerts = alert_rows(scores, 3.0, "zscore").collect()
+    assert [a.minute for a in alerts] == [base + timedelta(minutes=40)]

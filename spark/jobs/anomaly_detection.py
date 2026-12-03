@@ -3,6 +3,11 @@
 Fit a KMeans model and a z-score baseline for each service using historical
 minutes. Score recent completed minutes and publish alerts to Kafka.
 
+An alert needs a worse service health, not just an unusual minute: the p95 latency or the
+error rate must rise above the service baseline by z-threshold standard deviations and by a
+minimum amount (MIN_INCREASE). A traffic peak with normal latency and errors (the F5 control)
+moves request_rate and the KMeans distance but raises no alert.
+
 Run: bash /opt/tracelake/spark/submit.sh anomaly_detection --train-days 7
 """
 
@@ -55,17 +60,27 @@ def score(model: PipelineModel, df: DataFrame) -> DataFrame:
     )
 
 
+# Health features and the smallest increase over the baseline mean that can raise an alert,
+# so a near constant baseline (for example no errors at all) does not alert on noise.
+MIN_INCREASE = {"p95_ms": 100.0, "error_rate": 0.05}
+
+
 def z_score(train: DataFrame, recent: DataFrame) -> DataFrame:
-    """Score each point by its largest absolute feature z-score."""
+    """Score each point by its largest upward z-score on the health features.
+
+    Only increases count, and only when they reach MIN_INCREASE: lower latency or fewer
+    errors are not anomalies, and traffic volume alone is not a health problem.
+    """
     stats = train.groupBy("service").agg(
         F.count("*").alias("sample_count"),
-        *[F.avg(name).alias(f"mean_{name}") for name in FEATURES],
-        *[F.stddev_samp(name).alias(f"std_{name}") for name in FEATURES],
+        *[F.avg(name).alias(f"mean_{name}") for name in MIN_INCREASE],
+        *[F.stddev_samp(name).alias(f"std_{name}") for name in MIN_INCREASE],
     )
-    distances = [
-        F.abs(F.col(name) - F.col(f"mean_{name}")) / F.greatest(F.col(f"std_{name}"), F.lit(1e-9))
-        for name in FEATURES
-    ]
+    distances = []
+    for name, minimum in MIN_INCREASE.items():
+        increase = F.col(name) - F.col(f"mean_{name}")
+        z = increase / F.greatest(F.col(f"std_{name}"), F.lit(1e-9))
+        distances.append(F.when(increase >= minimum, z).otherwise(F.lit(0.0)))
     return recent.join(stats.where(F.col("sample_count") >= 2), "service", how="inner").withColumn(
         "distance", F.greatest(*distances)
     )
@@ -123,7 +138,10 @@ def detect(
     train = red.where((minute >= train_start) & (minute < score_start)).cache()
     recent = red.where((minute >= score_start) & (minute < end)).cache()
 
-    anomalies = alert_rows(z_score(train, recent), z_threshold, "zscore")
+    health = z_score(train, recent)
+    anomalies = alert_rows(health, z_threshold, "zscore")
+    # KMeans alerts only on minutes whose health is also worse (see the module docstring).
+    degraded = health.where(F.col("distance") > z_threshold).select("service", "minute")
     for row in recent.select("service").distinct().collect():
         service = row.service
         history = train.where(F.col("service") == service)
@@ -131,7 +149,9 @@ def detect(
             continue
         model = build_pipeline(k).fit(history)
         model.write().overwrite().save(f"{model_path.rstrip('/')}/{service}")
-        scored = score(model, recent.where(F.col("service") == service))
+        scored = score(model, recent.where(F.col("service") == service)).join(
+            degraded, ["service", "minute"], "left_semi"
+        )
         anomalies = anomalies.unionByName(alert_rows(scored, threshold, "kmeans"))
     return anomalies.withColumn("detected_at", F.lit(now.astimezone(timezone.utc).isoformat()))
 
