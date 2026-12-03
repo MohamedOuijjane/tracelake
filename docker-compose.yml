@@ -185,7 +185,10 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1536m
+          # Drivers run here (client mode): the Bronze stream (512m heap) and one batch job
+          # (768m heap), each with JVM and Python overhead, beside the master (512m heap).
+          # With 1536m the second driver was killed by the OOM killer.
+          memory: 2560m
     networks: [tracelake]
 
   spark-worker:
