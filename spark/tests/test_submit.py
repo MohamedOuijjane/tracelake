@@ -27,6 +27,7 @@ def _submit(tmp_path, *args, **env):
 def test_submit_caps_cores_so_bronze_leaves_room_for_batch_jobs(tmp_path):
     argv = _submit(tmp_path, "bronze_ingest")
     assert "spark.cores.max=1" in argv
+    assert "spark.executor.memory=768m" in argv
     assert argv[-1] == "/opt/tracelake/spark/jobs/bronze_ingest.py"
 
 
@@ -37,10 +38,10 @@ def test_submit_settings_can_be_overridden(tmp_path):
         "--date",
         "2026-11-09",
         SPARK_CORES_MAX="2",
-        SPARK_EXECUTOR_MEMORY="512m",
+        SPARK_EXECUTOR_MEMORY="1g",
     )
     assert "spark.cores.max=2" in argv
-    assert "spark.executor.memory=512m" in argv
+    assert "spark.executor.memory=1g" in argv
     assert argv[-3:] == ["/opt/tracelake/spark/jobs/silver_spans.py", "--date", "2026-11-09"]
 
 

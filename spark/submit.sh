@@ -5,7 +5,10 @@
 # Every job takes at most SPARK_CORES_MAX cores (default 1). Without that cap a job takes every
 # core of the worker, so the Bronze stream blocked all batch jobs. The worker has 2 cores: the
 # Bronze stream and one batch job run side by side, and further batch jobs wait for a free core.
-# Memory can be lowered per job with SPARK_EXECUTOR_MEMORY and SPARK_DRIVER_MEMORY.
+# Executor memory defaults to 768m: the worker container (2560m) holds the worker daemon, the
+# Bronze executor (512m heap) and one batch executor, each executor with 250 to 350m of JVM
+# memory outside the heap. With a 1g batch executor the container was killed for lack of memory.
+# Set SPARK_EXECUTOR_MEMORY=1g for a full day rebuild while Bronze is stopped.
 set -euo pipefail
 
 JOB="${1:?usage: submit.sh <job_name> [args]}"
@@ -27,6 +30,6 @@ exec "${SPARK_HOME:-/opt/spark}/bin/spark-submit" \
   --conf spark.driver.extraClassPath="$HUDI_BUNDLE_JAR" \
   --conf spark.executor.extraClassPath="$HUDI_BUNDLE_JAR" \
   --conf spark.cores.max="${SPARK_CORES_MAX:-1}" \
-  --conf spark.executor.memory="${SPARK_EXECUTOR_MEMORY:-1g}" \
+  --conf spark.executor.memory="${SPARK_EXECUTOR_MEMORY:-768m}" \
   --conf spark.driver.memory="${SPARK_DRIVER_MEMORY:-768m}" \
   "/opt/tracelake/spark/jobs/${JOB}.py" "$@"
