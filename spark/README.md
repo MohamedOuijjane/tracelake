@@ -57,7 +57,9 @@ docker compose exec -d spark-master bash -c \
                                #    root cause, every minute on the last 5 minutes
 ```
 
-The first cycle after a pause should catch up: run `pipeline_loop --cycles 1 --since-minutes 60` first. A cycle takes 75 to 150 seconds on a laptop (for example Silver 23 s, service calls 9 s, Gold 7 s, anomaly detection with training 33 s, root cause 3 s; Silver grows with the uncompacted log files, see Known issues), and the analysed window ends 2 to 3 minutes behind the wall clock. A fault is reported 3 to 4.5 minutes after it starts. Each cycle appends its root cause result to `/tmp/detections.jsonl` in `spark-master`.
+The first cycle after a pause should catch up: run `pipeline_loop --cycles 1 --since-minutes 60` first. A cycle takes 75 to 150 seconds on a laptop (for example Silver 23 s, service calls 9 s, Gold 7 s, anomaly detection with training 33 s, root cause 3 s; Silver grows with the uncompacted log files, see Known issues), and the analysed window ends 2 to 3 minutes behind the wall clock. A fault is reported 3 to 4.5 minutes after it starts. Each cycle appends its root cause result to `detections.jsonl` in its data directory, `/var/lib/tracelake/pipeline_loop` in `spark-master` (`--data-dir` or `PIPELINE_LOOP_DATA_DIR` to change it). The job creates the directory readable by its owner only, and refuses a `--detections` path that leads outside it.
+
+With `--hive-metastore-uri thrift://lakehouse-metastore:9083`, `pipeline_loop` passes the URI to Silver, service calls and Gold, which write Hudi table version 6 and register the tables in the Hive 3 metastore of [lakehouse/compose.hive3.yml](../lakehouse/compose.hive3.yml) (see [docs/lakehouse.md](../docs/lakehouse.md)). Tables already written without it use a newer timeline layout and are refused: register into new output paths.
 
 To run one job at a time instead:
 
@@ -96,7 +98,7 @@ docker compose exec spark-master bash /opt/tracelake/spark/submit.sh check_stage
 Run faults with `make chaos` (F1), `make chaos FAULT=F2` and `make control` (F5), each followed by `make heal`, about 20 minutes apart so the 15 minute windows do not overlap. Then copy the detections next to the incident log and run the evaluator:
 
 ```bash
-docker compose cp spark-master:/tmp/detections.jsonl loadgen/chaos/detections.jsonl
+docker compose cp spark-master:/var/lib/tracelake/pipeline_loop/detections.jsonl loadgen/chaos/detections.jsonl
 cd loadgen/chaos
 python3 ../../spark/jobs/evaluate_incidents.py --grace-seconds 180
 ```

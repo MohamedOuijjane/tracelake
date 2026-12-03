@@ -5,9 +5,10 @@ starting a new Spark application (about 40 seconds) per job, so the chain keeps 
 traffic while the Bronze stream runs beside it.
 
 Each cycle publishes the anomaly alerts to Kafka and appends the root cause result as one JSON
-line to --detections, the input of evaluate_incidents.py.
+line to --detections inside --data-dir, the input of evaluate_incidents.py. The data directory
+belongs to the job: it is created readable by its owner only, and --detections must stay inside it.
 
-Run: bash /opt/tracelake/spark/submit.sh pipeline_loop --detections /tmp/detections.jsonl
+Run: bash /opt/tracelake/spark/submit.sh pipeline_loop
 """
 
 from __future__ import annotations
@@ -22,6 +23,33 @@ from pyspark.sql import SparkSession
 
 from common.spark_session import get_spark
 from jobs import anomaly_detection, gold_red_metrics, root_cause, silver_service_calls, silver_spans
+
+# Created with this mode, and set back to it at start, so other users cannot read or plant files.
+DATA_DIR_MODE = 0o700
+DEFAULT_DATA_DIR = "/var/lib/tracelake/pipeline_loop"
+
+
+def prepare_data_dir(path: str) -> str:
+    """Create the job's data directory (owner only) and return its resolved path."""
+    base = os.path.realpath(path)
+    os.makedirs(base, mode=DATA_DIR_MODE, exist_ok=True)
+    os.chmod(base, DATA_DIR_MODE)
+    return base
+
+
+def detections_file(base: str, name: str) -> str:
+    """Resolve --detections inside base. Refuse a path that leaves it, also through a link."""
+    path = os.path.realpath(os.path.join(base, name))
+    if path == base or os.path.commonpath((base, path)) != base:
+        raise ValueError(f"--detections must name a file inside {base}, got {name!r}")
+    return path
+
+
+def append_line(path: str, line: str) -> None:
+    """Append one line to path, creating it readable by its owner only."""
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as out:
+        out.write(line + "\n")
 
 
 def cycle(spark: SparkSession, args: argparse.Namespace) -> dict:
@@ -91,7 +119,16 @@ def main() -> None:
     p.add_argument("--every", type=int, default=60, help="Seconds between cycle starts")
     p.add_argument("--cycles", type=int, default=0, help="Stop after N cycles; 0 runs forever")
     p.add_argument("--since-minutes", type=int, default=5)
-    p.add_argument("--detections", default="/tmp/detections.jsonl")
+    p.add_argument(
+        "--data-dir",
+        default=os.getenv("PIPELINE_LOOP_DATA_DIR", DEFAULT_DATA_DIR),
+        help="Directory owned by the job for its output files",
+    )
+    p.add_argument(
+        "--detections",
+        default="detections.jsonl",
+        help="File inside --data-dir that receives one JSON line per cycle",
+    )
     p.add_argument("--bronze", default="s3a://bronze/otel_traces")
     p.add_argument("--spans", default="s3a://silver/spans")
     p.add_argument("--quarantine", default=silver_spans.QUARANTINE_PATH)
@@ -109,6 +146,7 @@ def main() -> None:
         help="Register Silver and Gold in Hive over Thrift (thrift://lakehouse-metastore:9083)",
     )
     args = p.parse_args()
+    detections = detections_file(prepare_data_dir(args.data_dir), args.detections)
 
     spark = get_spark("pipeline_loop")
     spark.sparkContext.setLogLevel("ERROR")
@@ -123,8 +161,7 @@ def main() -> None:
         else:
             line = json.dumps(result, default=str)
             print(line, flush=True)
-            with open(args.detections, "a", encoding="utf-8") as out:
-                out.write(line + "\n")
+            append_line(detections, line)
         time.sleep(max(0.0, args.every - (time.monotonic() - started)))
     spark.stop()
 
