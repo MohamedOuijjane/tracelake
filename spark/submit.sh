@@ -23,6 +23,10 @@ PACKAGES="org.apache.hudi:hudi-spark3.5-bundle_2.12:1.0.2,org.apache.spark:spark
 # in the ivy cache, the spark-ivy volume mounted on spark-master and spark-worker.
 HUDI_BUNDLE_JAR=/tmp/.ivy2/jars/org.apache.hudi_hudi-spark3.5-bundle_2.12-1.0.2.jar
 
+# glibc gives each thread group its own malloc arena; Spark and Hudi start hundreds of threads,
+# so a driver JVM grew 700 MB past its heap. Two arenas keep driver and executors close to it.
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+
 exec "${SPARK_HOME:-/opt/spark}/bin/spark-submit" \
   --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" \
   --packages "$PACKAGES" \
@@ -30,6 +34,7 @@ exec "${SPARK_HOME:-/opt/spark}/bin/spark-submit" \
   --conf spark.driver.extraClassPath="$HUDI_BUNDLE_JAR" \
   --conf spark.executor.extraClassPath="$HUDI_BUNDLE_JAR" \
   --conf spark.cores.max="${SPARK_CORES_MAX:-1}" \
+  --conf spark.executorEnv.MALLOC_ARENA_MAX="$MALLOC_ARENA_MAX" \
   --conf spark.executor.memory="${SPARK_EXECUTOR_MEMORY:-768m}" \
   --conf spark.driver.memory="${SPARK_DRIVER_MEMORY:-768m}" \
   "/opt/tracelake/spark/jobs/${JOB}.py" "$@"
