@@ -80,7 +80,7 @@ make order
 
 - Docker Engine 24+ with Docker Compose v2.20+
 - GNU Make
-- RAM available to Docker: 8 GB is enough for the `full` profile (about 5 GB used once it is up, measured on a laptop with 8 GB given to Docker Desktop). The memory limits in `docker-compose.yml` add up to about 16 GB, so give Docker more if you also run Spark batch jobs next to the Bronze stream.
+- RAM available to Docker: 8 GB is enough for the `full` profile (about 5 GB used once it is up, measured on a laptop with 8 GB given to Docker Desktop). With the Spark chain running beside it (Bronze stream and `pipeline_loop`, see [spark/README.md](spark/README.md#cores-and-memory)), give Docker 12 GB: about 9 GB is used.
 - About 20 GB of free disk: the images take about 15 GB, plus the build cache and the volumes.
 - First start: `make up-full` pulls and builds the images, which takes several minutes the first time (the Java services and the Hive Metastore image are the slowest), and the first Spark job downloads its packages into the `spark-ivy` volume (about 860 MB, about 5 minutes). Later starts take 2 to 3 minutes.
 

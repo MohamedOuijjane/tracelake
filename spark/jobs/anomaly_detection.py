@@ -3,6 +3,12 @@
 Fit a KMeans model and a z-score baseline for each service using historical
 minutes. Score recent completed minutes and publish alerts to Kafka.
 
+An alert needs a worse service health, not just an unusual minute: the p95 latency or the
+error rate must rise above the service baseline (median of the training minutes) by
+z-threshold robust deviations and by a minimum amount (MIN_INCREASE). A traffic peak with
+normal latency and errors (the F5 control) moves request_rate and the KMeans distance but
+raises no alert.
+
 Run: bash /opt/tracelake/spark/submit.sh anomaly_detection --train-days 7
 """
 
@@ -10,7 +16,7 @@ from __future__ import annotations
 
 import argparse
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from pyspark.ml import Pipeline, PipelineModel
 from pyspark.ml.clustering import KMeans
@@ -55,20 +61,48 @@ def score(model: PipelineModel, df: DataFrame) -> DataFrame:
     )
 
 
+# Health features and the smallest increase over the baseline mean that can raise an alert,
+# so a near constant baseline (for example no errors at all) does not alert on noise.
+MIN_INCREASE = {"p95_ms": 100.0, "error_rate": 0.05}
+
+
+# Scales the median absolute deviation to a standard deviation for normal data.
+MAD_SCALE = 1.4826
+
+
 def z_score(train: DataFrame, recent: DataFrame) -> DataFrame:
-    """Score each point by its largest absolute feature z-score."""
-    stats = train.groupBy("service").agg(
+    """Score each point by its largest upward robust z-score on the health features.
+
+    The baseline is the median and the median absolute deviation of the training minutes,
+    not the mean and standard deviation: the history holds earlier incidents (for example
+    past chaos runs), and a few minutes at 2 seconds would raise the mean and the deviation
+    enough to hide the next incident. Only increases count, and only when they reach
+    MIN_INCREASE: lower latency or fewer errors are not anomalies, and traffic volume alone
+    is not a health problem.
+    """
+    centers = train.groupBy("service").agg(
         F.count("*").alias("sample_count"),
-        *[F.avg(name).alias(f"mean_{name}") for name in FEATURES],
-        *[F.stddev_samp(name).alias(f"std_{name}") for name in FEATURES],
+        *[F.percentile_approx(name, 0.5).alias(f"median_{name}") for name in MIN_INCREASE],
     )
-    distances = [
-        F.abs(F.col(name) - F.col(f"mean_{name}")) / F.greatest(F.col(f"std_{name}"), F.lit(1e-9))
-        for name in FEATURES
-    ]
-    return recent.join(stats.where(F.col("sample_count") >= 2), "service", how="inner").withColumn(
-        "distance", F.greatest(*distances)
+    spreads = (
+        train.join(centers, "service", how="inner")
+        .groupBy("service")
+        .agg(
+            *[
+                F.percentile_approx(F.abs(F.col(name) - F.col(f"median_{name}")), 0.5).alias(
+                    f"mad_{name}"
+                )
+                for name in MIN_INCREASE
+            ]
+        )
     )
+    stats = centers.join(spreads, "service", how="inner").where(F.col("sample_count") >= 2)
+    distances = []
+    for name, minimum in MIN_INCREASE.items():
+        increase = F.col(name) - F.col(f"median_{name}")
+        z = increase / F.greatest(F.col(f"mad_{name}") * MAD_SCALE, F.lit(1e-9))
+        distances.append(F.when(increase >= minimum, z).otherwise(F.lit(0.0)))
+    return recent.join(stats, "service", how="inner").withColumn("distance", F.greatest(*distances))
 
 
 def alert_rows(scores: DataFrame, threshold: float, detector: str) -> DataFrame:
@@ -93,39 +127,76 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-def main() -> None:
-    args = parse_args()
-    spark = get_spark("anomaly_detection")
-    red = spark.read.format("hudi").load(args.red).dropna(subset=["service", *FEATURES])
+def score_end(red: DataFrame, now: datetime) -> datetime:
+    """End (exclusive) of the scoring window: the latest Gold minute, which may still be filling.
 
-    end = datetime.now(UTC).replace(second=0, microsecond=0)
+    Silver and Gold run behind real time, so a window ending at the wall clock would score
+    minutes that have no data yet. Capped at the current minute.
+    """
+    latest = red.agg(F.max("minute")).first()[0]
+    current = now.astimezone(timezone.utc).replace(second=0, microsecond=0, tzinfo=None)
+    return min(latest, current) if latest else current
+
+
+def detect(
+    red: DataFrame,
+    model_path: str,
+    train_days: int,
+    k: int,
+    threshold: float,
+    z_threshold: float,
+    now: datetime | None = None,
+) -> DataFrame:
+    """Train on the history before the scoring window and return the alert rows."""
+    now = now or datetime.now(timezone.utc)
+    red = red.dropna(subset=["service", *FEATURES])
+    end = score_end(red, now)
     score_start = end - timedelta(minutes=SCORE_WINDOW_MINUTES)
-    train_start = end - timedelta(days=args.train_days)
+    train_start = end - timedelta(days=train_days)
     minute = F.col("minute")
-    train = red.where((minute >= train_start) & (minute < score_start))
-    recent = red.where((minute >= score_start) & (minute < end))
+    train = red.where((minute >= train_start) & (minute < score_start)).cache()
+    recent = red.where((minute >= score_start) & (minute < end)).cache()
 
-    anomalies = alert_rows(z_score(train, recent), args.z_threshold, "zscore")
+    health = z_score(train, recent)
+    anomalies = alert_rows(health, z_threshold, "zscore")
+    # KMeans alerts only on minutes whose health is also worse (see the module docstring).
+    degraded = health.where(F.col("distance") > z_threshold).select("service", "minute")
     for row in recent.select("service").distinct().collect():
         service = row.service
         history = train.where(F.col("service") == service)
-        if history.select(*FEATURES).distinct().limit(args.k).count() < args.k:
+        if history.select(*FEATURES).distinct().limit(k).count() < k:
             continue
-        model = build_pipeline(args.k).fit(history)
-        model.write().overwrite().save(f"{args.model_path.rstrip('/')}/{service}")
-        scored = score(model, recent.where(F.col("service") == service))
-        anomalies = anomalies.unionByName(alert_rows(scored, args.threshold, "kmeans"))
+        model = build_pipeline(k).fit(history)
+        model.write().overwrite().save(f"{model_path.rstrip('/')}/{service}")
+        scored = score(model, recent.where(F.col("service") == service)).join(
+            degraded, ["service", "minute"], "left_semi"
+        )
+        anomalies = anomalies.unionByName(alert_rows(scored, threshold, "kmeans"))
+    return anomalies.withColumn("detected_at", F.lit(now.astimezone(timezone.utc).isoformat()))
 
-    alerts = anomalies.select(
+
+def publish(alerts: DataFrame, bootstrap: str, topic: str) -> int:
+    """Write alerts to Kafka, keyed by service. Returns how many were written."""
+    rows = alerts.select(
         F.col("service").alias("key"),
-        F.to_json(F.struct("service", "minute", "distance", *FEATURES, "detector")).alias("value"),
-    )
-    (
-        alerts.write.format("kafka")
-        .option("kafka.bootstrap.servers", args.bootstrap)
-        .option("topic", args.alerts_topic)
-        .save()
-    )
+        F.to_json(
+            F.struct("service", "minute", "distance", *FEATURES, "detector", "detected_at")
+        ).alias("value"),
+    ).cache()
+    rows.write.format("kafka").option("kafka.bootstrap.servers", bootstrap).option(
+        "topic", topic
+    ).save()
+    count = rows.count()
+    rows.unpersist()
+    return count
+
+
+def main() -> None:
+    args = parse_args()
+    spark = get_spark("anomaly_detection")
+    red = spark.read.format("hudi").load(args.red)
+    alerts = detect(red, args.model_path, args.train_days, args.k, args.threshold, args.z_threshold)
+    print(f"alerts published: {publish(alerts, args.bootstrap, args.alerts_topic)}")
     # TODO: tune threshold per cluster (for example p99.5 of training distances).
 
 

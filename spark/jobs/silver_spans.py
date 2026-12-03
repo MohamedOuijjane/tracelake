@@ -1,15 +1,18 @@
 """Silver spans: Bronze OTLP JSON -> one row per span -> Hudi MoR upsert.
 
-Skeleton. Parsing and the Hudi write work; incremental reads are a TODO.
-
 Run: bash /opt/tracelake/spark/submit.sh silver_spans --date 2026-11-09
+     bash /opt/tracelake/spark/submit.sh silver_spans --since-minutes 10
+
+--since-minutes reads only the Bronze messages written in the last N minutes (pruned by the
+date and hour partitions). Runs can overlap: the Hudi upsert keeps one row per span.
 """
 
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timedelta, timezone
 
-from pyspark.sql import DataFrame
+from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
@@ -175,34 +178,76 @@ def deduplicate_spans(spans: DataFrame) -> DataFrame:
     return spans.dropDuplicates(["trace_id", "span_id"])
 
 
+def bronze_since(bronze: DataFrame, since: datetime) -> DataFrame:
+    """Bronze rows written by Kafka at or after since (UTC), reading only the partitions needed."""
+    since = since.astimezone(timezone.utc)
+    day = F.lit(since.strftime("%Y-%m-%d")).cast("date")
+    partition = F.col("date").cast("date")
+    recent = (partition > day) | ((partition == day) & (F.col("hour").cast("int") >= since.hour))
+    return bronze.where(recent).where(F.col("kafka_ts") >= F.lit(since.replace(tzinfo=None)))
+
+
+def run(
+    spark: SparkSession,
+    bronze_path: str = "s3a://bronze/otel_traces",
+    output: str = "s3a://silver/spans",
+    quarantine_path: str = QUARANTINE_PATH,
+    date: str | None = None,
+    since: datetime | None = None,
+    hive_metastore_uri: str | None = None,
+) -> None:
+    """Bronze -> Silver spans (Hudi upsert) and quarantine (Parquet).
+
+    With hive_metastore_uri, the table is written as Hudi table version 6 and registered in
+    Hive (read optimized) so Trino can query it.
+    """
+    bronze = spark.read.parquet(bronze_path)
+    if date:
+        bronze = bronze.where(F.col("date") == date)
+    if since:
+        bronze = bronze_since(bronze, since)
+    # Check the table format and the metastore first: a refused run must write nothing.
+    table_options = trino_table_options(spark, output, hive_metastore_uri)
+    sync_options = hive_sync_options(
+        hive_metastore_uri, "silver", HUDI_OPTIONS["hoodie.table.name"], read_optimized=True
+    )
+    spans = flatten_spans(bronze).cache()
+    try:
+        valid, quarantine = split_valid(spans)
+        # TODO: also publish quarantined rows to the otel.traces.dlq topic.
+        quarantine.write.mode("append").parquet(quarantine_path)
+        deduplicate_spans(valid).write.format("hudi").options(
+            **HUDI_OPTIONS, **table_options, **sync_options
+        ).mode("append").save(output)
+    finally:
+        spans.unpersist()
+
+
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--bronze", default="s3a://bronze/otel_traces")
     p.add_argument("--output", default="s3a://silver/spans")
     p.add_argument("--quarantine", default=QUARANTINE_PATH)
     p.add_argument("--date", help="Process one Bronze date partition (yyyy-MM-dd)")
+    p.add_argument("--since-minutes", type=int, help="Process only the last N minutes of Bronze")
     p.add_argument("--hive-metastore-uri", help="Register the output table in Hive over Thrift")
     return p.parse_args()
 
 
 def main() -> None:
     args = parse_args()
-    spark = get_spark("silver_spans")
-    bronze = spark.read.parquet(args.bronze)
-    if args.date:
-        bronze = bronze.where(F.col("date") == args.date)
-    spans = flatten_spans(bronze)
-    valid, quarantine = split_valid(spans)
-    # TODO: also publish quarantined rows to the otel.traces.dlq topic.
-    quarantine.write.mode("append").parquet(args.quarantine)
-    table_options = trino_table_options(spark, args.output, args.hive_metastore_uri)
-    sync_options = hive_sync_options(
-        args.hive_metastore_uri, "silver", HUDI_OPTIONS["hoodie.table.name"], read_optimized=True
+    since = None
+    if args.since_minutes:
+        since = datetime.now(timezone.utc) - timedelta(minutes=args.since_minutes)
+    run(
+        get_spark("silver_spans"),
+        args.bronze,
+        args.output,
+        args.quarantine,
+        args.date,
+        since,
+        args.hive_metastore_uri,
     )
-    deduplicate_spans(valid).write.format("hudi").options(
-        **HUDI_OPTIONS, **table_options, **sync_options
-    ).mode("append").save(args.output)
-    # TODO: read only new Bronze files (track last processed Kafka offsets or file times).
 
 
 if __name__ == "__main__":

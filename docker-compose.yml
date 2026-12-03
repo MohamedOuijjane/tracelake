@@ -185,7 +185,13 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1536m
+          # Drivers run here (client mode): the Bronze stream (512m heap) and one batch job
+          # (768m heap) beside the master (512m heap). A driver JVM uses 600 to 700 MB more
+          # than its heap (metaspace, thread stacks): measured 1.4 GB for pipeline_loop and
+          # 0.55 GB for Bronze, and the loop driver grows about 20 MB a minute. With 1536m the
+          # second driver was killed by the OOM killer, 2560m left no headroom, and
+          # at that rate 3072m is full after about 50 minutes of loop (see spark/README.md).
+          memory: 3584m
     networks: [tracelake]
 
   spark-worker:
