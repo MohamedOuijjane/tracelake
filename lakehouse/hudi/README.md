@@ -1,4 +1,4 @@
-# Hudi table design
+﻿# Hudi table design
 
 All tables live on MinIO and are written by Spark with the `hudi-spark3.5-bundle_2.12:1.0.2` bundle. Trino reads them through the `hudi` catalog.
 
@@ -79,6 +79,8 @@ Per day: `caller`, `callee`, `call_count`, `error_rate`, `p95_ms`. Built from `s
 
 ## Register and query Silver and Gold
 
+Use the tested [Hive 3 Lakehouse setup](../../docs/lakehouse.md) for Hudi Hive Sync. It runs alongside the original Hive 4 stack on a separate metadata volume and Trino port 8084.
+
 The `full` and `demo` profiles include the PostgreSQL-backed Hive Metastore and
 the [Trino Hudi catalog](../trino/catalog/hudi.properties). Spark's Silver and Gold
 writers register the output table and its `date` partitions when passed
@@ -90,13 +92,15 @@ before running the writes with registration enabled. The default Hive 4.0.1
 service exposes the catalog to Trino, but the current Spark/Hudi client
 requires a metastore that accepts its legacy Thrift calls.
 
-With a compatible metastore and Bronze data available, submit the two batch
+With a compatible metastore, a Spark runtime mounting this feature worktree, and Bronze data available, submit the three batch
 jobs from the repository root:
 
 ```powershell
-docker compose --profile full exec -T spark-master bash /opt/tracelake/spark/submit.sh silver_spans --hive-metastore-uri thrift://hive-metastore:9083
-docker compose --profile full exec -T spark-master bash /opt/tracelake/spark/submit.sh gold_red_metrics --hive-metastore-uri thrift://hive-metastore:9083
-docker compose --profile full exec trino trino
+docker compose --profile full exec -T spark-master bash /opt/tracelake/spark/submit.sh silver_spans --hive-metastore-uri thrift://lakehouse-metastore:9083
+docker compose --profile full exec -T spark-master bash /opt/tracelake/spark/submit.sh silver_service_calls --hive-metastore-uri thrift://lakehouse-metastore:9083
+
+docker compose --profile full exec -T spark-master bash /opt/tracelake/spark/submit.sh gold_red_metrics --hive-metastore-uri thrift://lakehouse-metastore:9083
+docker compose --env-file .env -f lakehouse/compose.hive3.yml exec trino trino
 ```
 
 ```sql
@@ -120,7 +124,7 @@ rows for services with SERVER spans. Rerun Silver against the same Bronze data
 and verify that the count and duplicate check stay stable.
 
 Trino reads the read-optimized Merge-on-Read table under the name
-`hudi.silver.spans`. Uncompacted log updates may appear first in Spark Hudi
+`hudi.silver.spans` and `hudi.silver.service_calls`. Uncompacted log updates may appear first in Spark Hudi
 snapshot reads. Gold computes RED from the Spark snapshot and exposes the
 Copy-on-Write table as `hudi.gold.red_metrics`.
 

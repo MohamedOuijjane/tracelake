@@ -29,11 +29,13 @@ def test_gold_registers_its_copy_on_write_table():
 
 
 def test_service_calls_registers_the_canonical_read_optimized_table():
-    options = hive_sync_options('thrift://hive:9083', 'silver', 'service_calls', read_optimized=True)
-    assert options['hoodie.datasource.hive_sync.table'] == 'service_calls'
-    assert options['hoodie.datasource.hive_sync.database'] == 'silver'
-    assert options['hoodie.datasource.hive_sync.table.strategy'] == 'RO'
-    assert options['hoodie.datasource.hive_sync.skip_ro_suffix'] == 'true'
+    options = hive_sync_options(
+        "thrift://hive:9083", "silver", "service_calls", read_optimized=True
+    )
+    assert options["hoodie.datasource.hive_sync.table"] == "service_calls"
+    assert options["hoodie.datasource.hive_sync.database"] == "silver"
+    assert options["hoodie.datasource.hive_sync.table.strategy"] == "RO"
+    assert options["hoodie.datasource.hive_sync.skip_ro_suffix"] == "true"
 
 
 def _existing_table(spark, version, layout):
@@ -44,15 +46,18 @@ def _existing_table(spark, version, layout):
     jvm.org.apache.hadoop.fs.Path.return_value.getFileSystem.return_value.exists.return_value = True
     table = jvm.org.apache.hudi.common.table.HoodieTableMetaClient.builder.return_value
     table = table.setConf.return_value.setBasePath.return_value.build.return_value
-    table.getTableConfig.return_value.getTableVersion.return_value.versionCode.return_value = version
+    table.getTableConfig.return_value.getTableVersion.return_value.versionCode.return_value = (
+        version
+    )
     table.getTimelineLayoutVersion.return_value.getVersion.return_value = layout
     return mock
 
 
 def test_existing_layout_is_preserved(spark):
     mock = _existing_table(spark, 6, 1)
-    assert trino_table_options(mock, 's3a://silver/existing', 'thrift://hive:9083') == {
-        'hoodie.write.table.version': '6', 'hoodie.write.auto.upgrade': 'false',
+    assert trino_table_options(mock, "s3a://silver/existing", "thrift://hive:9083") == {
+        "hoodie.write.table.version": "6",
+        "hoodie.write.auto.upgrade": "false",
     }
 
 
@@ -60,10 +65,13 @@ def test_incompatible_existing_layout_is_rejected_before_writing(spark):
     import pytest
 
     mock = _existing_table(spark, 8, 2)
-    with pytest.raises(ValueError, match='timeline layout 2'):
-        trino_table_options(mock, 's3a://silver/existing', 'thrift://hive:9083')
+    with pytest.raises(ValueError, match="timeline layout 2"):
+        trino_table_options(mock, "s3a://silver/existing", "thrift://hive:9083")
 
 
 def test_unsynced_existing_table_is_not_downgraded(spark):
     mock = _existing_table(spark, 8, 2)
-    assert trino_table_options(mock, 's3a://silver/existing', None)['hoodie.write.table.version'] == '8'
+    assert (
+        trino_table_options(mock, "s3a://silver/existing", None)["hoodie.write.table.version"]
+        == "8"
+    )

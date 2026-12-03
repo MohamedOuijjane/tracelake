@@ -85,4 +85,3 @@ networks:
 volumes:
   hive3-db:
   spark-ivy:
-

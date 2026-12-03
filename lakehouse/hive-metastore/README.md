@@ -61,3 +61,7 @@ See the [upstream Hudi issue](https://github.com/apache/hudi/issues/18671).
 With a compatible metastore, follow the [Hudi registration guide](../hudi/README.md#register-and-query-silver-and-gold)
 to write Silver and Gold data, synchronize table metadata, and verify the
 registered tables with Trino SQL.
+
+## Compatible Hive Sync deployment
+
+Use the optional [Hive 3.1.3 setup](../../docs/lakehouse.md) with its own PostgreSQL volume and Trino catalog. The main Hive 4 stack remains unchanged. See [actual compatibility evidence](../../docs/hive-sync-compatibility-test.md).

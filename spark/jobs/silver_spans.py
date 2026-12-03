@@ -1,4 +1,4 @@
-﻿"""Silver spans: Bronze OTLP JSON -> one row per span -> Hudi MoR upsert.
+"""Silver spans: Bronze OTLP JSON -> one row per span -> Hudi MoR upsert.
 
 Skeleton. Parsing and the Hudi write work; incremental reads are a TODO.
 

@@ -1,4 +1,4 @@
-﻿"""Pair cross-service CLIENT and SERVER spans to build call graph edges."""
+"""Pair cross-service CLIENT and SERVER spans to build call graph edges."""
 
 from __future__ import annotations
 
@@ -61,9 +61,7 @@ def main() -> None:
     )
     service_calls(spans, args.date).write.format("hudi").options(
         **HUDI_OPTIONS, **table_options, **sync_options
-    ).mode(
-        "append"
-    ).save(args.output)
+    ).mode("append").save(args.output)
 
 
 if __name__ == "__main__":
