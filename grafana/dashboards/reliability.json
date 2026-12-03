@@ -1,0 +1,22 @@
+{
+  "uid": "reliability",
+  "title": "Reliability",
+  "schemaVersion": 39,
+  "timezone": "utc",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Minutes with anomalies by service",
+      "type": "table",
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 8 },
+      "datasource": { "type": "trino-datasource", "uid": "trino" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": 1,
+          "rawSQL": "SELECT service, COUNT(DISTINCT minute) AS anomaly_minutes FROM hudi.gold.anomalies WHERE $__timeFilter(minute) GROUP BY service ORDER BY anomaly_minutes DESC, service"
+        }
+      ]
+    }
+  ]
+}
