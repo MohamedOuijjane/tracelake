@@ -115,7 +115,8 @@ team approval. Do not edit hoodie.properties or downgrade a table in place.
 No second compaction scheduler is introduced. Silver tables expose read-optimized
 base files: updates in MoR logs need compaction before Trino sees them. Keep
 maintenance paused until Ali's PR #78 and the writers share a serialization
-mechanism. `max_active_runs=1` only serializes DAG runs, not pipeline writers.
+mechanism. Check the actual DAG pause state in an existing Airflow database;
+the paused-at-creation default does not pause an already enabled DAG. `max_active_runs=1` only serializes DAG runs, not pipeline writers.
 PR #78 currently covers spans only and also cleans old files; service-calls
 coverage, locking and retention require agreement before enabling it. For manual maintenance, first stop all writers and confirm no maintenance run
 is active. In a Hudi-enabled Spark session, preserve the existing table format
@@ -147,3 +148,52 @@ collector/Bronze/pipeline/Airflow traffic. Do not reduce the recent Spark driver
 worker or Hudi classpath fixes to force a passing smoke test. Check host ports
 3000, 8080, 8081, 8082, 8083, 8085, 9000, 9001 and 9094 before startup; do not kill
 unverified port owners.
+
+
+## Recorded validation ? 2026-12-03
+
+Validated the root Compose Lakehouse services with a distinct test project name
+to preserve the original containers, reusing existing canonical Kafka/MinIO.
+No extra Compose file or alternate catalog was used. The original Hive 4 metadata
+volume was never mounted. A clean-checkout full-stack launch remains untested.
+
+- 65 Spark/unit tests passed; Ruff 0.9.6 lint and format checks passed across 40
+  Python files; shell syntax and root Compose contract/config checks passed.
+- Secure Hive image rebuilt. Fresh schema initialization passed; repeated init
+  on the populated Hive 3 schema skipped initialization and validated successfully.
+  A disposable simulated Hive 4 schema was rejected before initialization.
+- Original Bronze had 20 SERVER-only messages and no matching calls. Replayed
+  the team's 200 recorded collector messages through canonical `otel.traces` and
+  resumed the original Bronze streaming checkpoint: 220 readable Bronze rows.
+- Trino on host 8082 returned `silver.spans=350`, `silver.service_calls=64`,
+  `gold.red_metrics=6`; both `SHOW TABLES` queries succeeded. No duplicate span
+  keys were returned. Actual metastore locations were the three canonical paths;
+  registered partition counts were spans=2, service_calls=1, red_metrics=2.
+- Both Silver tables compacted manually with cleaning/archival disabled. All
+  counts matched Spark snapshots afterward. This run did not assert a changed
+  value becoming visible after compaction; earlier isolated compatibility tests
+  cover that behavior. All physical table properties remained version 6/layout 1.
+- Final root Compose restart/init/wait sequence passed. PostgreSQL, Hive and
+  Trino were healthy; the same SQL counts and partition visibility survived.
+- Host RAM was approximately 16 GB; Docker allocation was 7.68 GiB. Individual
+  validation Spark processes stayed below their 2.44 GiB cap without OOM. This
+  establishes subset validation, not memory safety for the full demo.
+
+Only the healthy canonical Trino interface (`http://localhost:8082`) was opened.
+Grafana, Airflow and Kafka UI were not running; another Java process occupied
+host port 8080. It was left untouched. Two verified TraceLake test Trinos were
+stopped to free memory; their containers and volumes were preserved.
+
+An initial ordinary batch append left Parquet files outside Bronze's streaming
+manifest. They were retained, not deleted. The corrected checkpoint resume
+committed the recorded messages through the stream; Spark reads 220 rows.
+Do not treat raw object counts as Bronze row counts or remove unreferenced files
+without a separate reviewed cleanup plan. No generated data or logs are committed.
+
+Remaining team acceptance: agree the demo RAM/port budget; validate live collector,
+Grafana and Airflow together; agree PR #78 locking, both Silver tables and cleaning
+policy before enabling maintenance. PRs #76/#77 also query `gold.anomalies`,
+`gold.slo` and `gold.dependency_graph`, which are absent from this fresh catalog.
+Their producers/registration require Ali and Ilyas to coordinate; this change
+preserves those SQL contracts and does not invent replacement tables. Remote CI
+has not run for this unpublished branch.
