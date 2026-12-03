@@ -13,6 +13,8 @@ PySpark jobs for the lakehouse. Spark 3.5.5, Scala 2.12, Hudi 1.0.2, Python 3.10
 | [pipeline_loop.py](jobs/pipeline_loop.py) | loop | Bronze | the five batch jobs above, every minute, in one session |
 | [check_stages.py](jobs/check_stages.py) | batch, read only | every layer, `alerts` | One JSON report of checks per stage |
 | [evaluate_incidents.py](jobs/evaluate_incidents.py) | plain Python | `incidents.csv`, `detections.jsonl` | Precision, recall, detection delay |
+| [hudi_maintenance.py](jobs/hudi_maintenance.py) | batch from Airflow | Silver spans | Hudi compaction and cleaning actions for Silver spans |
+| [train_anomaly_model.py](jobs/train_anomaly_model.py) | batch from Airflow | Gold RED | Dated KMeans versions in `s3a://gold/models/red_kmeans_versions` |
 
 Bronze keeps each `otel.traces` message as is. Messages that are empty, not JSON, or have no `resourceSpans` array go to `otel.traces.dlq` instead (format in [kafka/README.md](../kafka/README.md#dead-letter-topic)).
 
@@ -30,7 +32,7 @@ The worker has 2 cores and 2 GB. [submit.sh](submit.sh) caps every application a
 
 Executors get 768m by default (`SPARK_EXECUTOR_MEMORY`), drivers 768m (`SPARK_DRIVER_MEMORY`), and `make bronze` gives the stream 512m for both. The worker container (2560m) holds the worker daemon, the Bronze executor and one batch executor, each executor with 250 to 350 MB of JVM memory outside the heap; with a 1g batch executor it was killed for lack of memory. For a full day rebuild while Bronze is stopped, use `SPARK_EXECUTOR_MEMORY=1g`.
 
-Drivers run inside the `spark-master` container (client mode), limited to 3584m. Measured: the `pipeline_loop` driver holds about 1.4 GB (768m heap, 220 MB metaspace, up to 500 thread stacks during Hudi writes), the Bronze driver 0.55 GB, the master 0.1 GB. `submit.sh` sets `MALLOC_ARENA_MAX=2`; without it a driver held 700 MB more than its heap.
+Drivers started by Make run inside the `spark-master` container (client mode), limited to 3584m. Measured: the `pipeline_loop` driver holds about 1.4 GB (768m heap, 220 MB metaspace, up to 500 thread stacks during Hudi writes), the Bronze driver 0.55 GB, the master 0.1 GB. `submit.sh` sets `MALLOC_ARENA_MAX=2`; without it a driver held 700 MB more than its heap. Airflow starts its own drivers inside the scheduler and submits to the same worker.
 
 `submit.sh` also puts the Hudi bundle on the driver and executor class path. Without it, reading Hudi log files fails with `GenericData$Record cannot be cast to HoodieDeleteRecordList`.
 

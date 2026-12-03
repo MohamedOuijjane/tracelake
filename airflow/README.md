@@ -4,12 +4,12 @@ Airflow 2.10.5 with LocalExecutor and its own Postgres. DAGs are mounted read on
 
 | DAG | Schedule | Purpose |
 |---|---|---|
-| `daily_performance_report` | 06:00 daily | RED and SLO summary for yesterday |
-| `hudi_maintenance` | 02:00 daily | Compaction, clustering, cleaning |
-| `model_retrain` | Monday 03:00 | Retrain the KMeans anomaly model |
-| `data_quality` | hourly at :15 | Freshness, volume, key and completeness checks |
+| `daily_performance_report` | 06:00 daily | Daily RED CSV in MinIO |
+| `hudi_maintenance` | 02:00 daily | Compact Silver spans, then clean old file versions |
+| `model_retrain` | Monday 03:00 | Save dated KMeans models trained on the previous seven days |
+| `data_quality` | hourly at :15 | Check that Silver span keys are unique |
 
-All tasks are placeholders that log a TODO. Each TODO comment says what the real task should do.
+The table lists the implemented actions. Tasks that still call `todo` log the planned action.
 
 UI: http://localhost:8081, login from `.env`.
 
@@ -36,6 +36,13 @@ for conn_id in ("tracelake_spark", "tracelake_trino", "tracelake_minio"):
     print(conn_id)
 PY
 ```
+
+## Spark jobs from the scheduler
+
+`make up-full` builds the scheduler image with the Spark 3.5.5 client and Python 3.10 to match the worker. The DAGs submit to the existing cluster using `tracelake_spark` and take their S3 endpoint and credentials from `tracelake_minio`.
+
+- For [`hudi_maintenance`](dags/hudi_maintenance.py), start with data and uncompacted log files in `s3a://silver/spans`. Run during a free batch slot with the Silver writer idle. Verify that the compaction task completes a Hudi compaction and that the cleaner runs afterward with a 24-commit retention policy.
+- For [`model_retrain`](dags/model_retrain.py), provide several distinct RED training rows per service. After a successful run, check for the timestamped directory under `s3a://gold/models/red_kmeans_versions/` in MinIO. The timestamp is taken from the interval end for a scheduled run and the logical date for a manual run.
 
 ## Tests
 
