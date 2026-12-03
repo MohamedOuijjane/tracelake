@@ -81,26 +81,18 @@ Per day: `caller`, `callee`, `call_count`, `error_rate`, `p95_ms`. Built from `s
 
 Use the tested [Hive 3 Lakehouse setup](../../docs/lakehouse.md) for Hudi Hive Sync. It runs alongside the original Hive 4 stack on a separate metadata volume and Trino port 8084.
 
-The `full` and `demo` profiles include the PostgreSQL-backed Hive Metastore and
-the [Trino Hudi catalog](../trino/catalog/hudi.properties). Spark's Silver and Gold
-writers register the output table and its `date` partitions when passed
-`--hive-metastore-uri`. Omit the option when running the writers in the
-`core` profile or writing to a separate test path.
+The root `full` and `demo` profiles include Hive Metastore 3.1.3 and the
+[Trino Hudi catalog](../trino/catalog/hudi.properties). Follow the
+[canonical deployment guide](../../docs/lakehouse-canonical.md).
+The supported submission script enables registration and version-6 creation for
+all three writers and the pipeline loop. Existing incompatible tables fail closed.
+With Bronze available, submit from the repository root, one writer at a time:
 
-Check [Hive Sync compatibility](../hive-metastore/README.md#hive-sync-compatibility)
-before running the writes with registration enabled. The default Hive 4.0.1
-service exposes the catalog to Trino, but the current Spark/Hudi client
-requires a metastore that accepts its legacy Thrift calls.
-
-With a compatible metastore, a Spark runtime mounting this feature worktree, and Bronze data available, submit the three batch
-jobs from the repository root:
-
-```powershell
-docker compose --profile full exec -T spark-master bash /opt/tracelake/spark/submit.sh silver_spans --hive-metastore-uri thrift://lakehouse-metastore:9083
-docker compose --profile full exec -T spark-master bash /opt/tracelake/spark/submit.sh silver_service_calls --hive-metastore-uri thrift://lakehouse-metastore:9083
-
-docker compose --profile full exec -T spark-master bash /opt/tracelake/spark/submit.sh gold_red_metrics --hive-metastore-uri thrift://lakehouse-metastore:9083
-docker compose --env-file .env -f lakehouse/compose.hive3.yml exec trino trino
+```bash
+docker compose --profile full exec -T spark-master bash /opt/tracelake/spark/submit.sh silver_spans
+docker compose --profile full exec -T spark-master bash /opt/tracelake/spark/submit.sh silver_service_calls
+docker compose --profile full exec -T spark-master bash /opt/tracelake/spark/submit.sh gold_red_metrics
+docker compose --profile full exec trino trino
 ```
 
 ```sql

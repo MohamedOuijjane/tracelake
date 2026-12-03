@@ -44,6 +44,8 @@ flowchart LR
 
 More detail in [docs/architecture.md](docs/architecture.md).
 
+For the supported Hive/Trino deployment, use the [canonical Lakehouse guide](docs/lakehouse-canonical.md).
+
 ## Food delivery flow
 
 The five services form a small food delivery platform. Placing an order through the gateway produces one trace that spans all five:

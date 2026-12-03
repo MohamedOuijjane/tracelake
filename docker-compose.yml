@@ -554,45 +554,57 @@ services:
       POSTGRES_USER: ${HIVE_DB_USER}
       POSTGRES_PASSWORD: ${HIVE_DB_PASSWORD}
     volumes:
-      - hive-metastore-db-data:/var/lib/postgresql/data
+      - hive3-metastore-db-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
       retries: 10
+    mem_limit: 256m
     networks: [tracelake]
 
 
-  # ---------------------------------------------------------------- full: Hive Metastore service
-
-
-
-  hive-metastore:
+  # Hive 3 owns a fresh metadata volume. Never point it at the Hive 4 volume.
+  hive-metastore-init:
+    image: tracelake/hive-metastore:3.1.3
     build:
       context: ./lakehouse/hive-metastore
-    image: tracelake/hive-metastore:4.0.1
-    profiles: [ full, demo ]
-    environment:
-      SERVICE_NAME: metastore
-      DB_DRIVER: postgres
-      SERVICE_OPTS: >-
-        -Djavax.jdo.option.ConnectionDriverName=org.postgresql.Driver
-        -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://hive-metastore-db:5432/${HIVE_DB_NAME}
-        -Djavax.jdo.option.ConnectionUserName=${HIVE_DB_USER}
-        -Djavax.jdo.option.ConnectionPassword=${HIVE_DB_PASSWORD}
+      dockerfile: Dockerfile.hive3
+    profiles: *full-profiles
+    environment: &hive3-environment
+      HIVE_DB_HOST: hive-metastore-db
+      HIVE_DB_NAME: ${HIVE_DB_NAME}
+      HIVE_DB_USER: ${HIVE_DB_USER}
+      HIVE_DB_PASSWORD: ${HIVE_DB_PASSWORD}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      S3_ENDPOINT: http://minio:9000
+      INITIALIZE_SCHEMA: "true"
+    command: [initialize]
     depends_on:
       hive-metastore-db:
         condition: service_healthy
+    restart: "no"
+    mem_limit: 1280m
+    networks: [tracelake]
+
+  hive-metastore:
+    image: tracelake/hive-metastore:3.1.3
+    profiles: *full-profiles
+    environment:
+      <<: *hive3-environment
+      INITIALIZE_SCHEMA: "false"
+    depends_on:
+      hive-metastore-init:
+        condition: service_completed_successfully
     healthcheck:
-      test: [ "CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/9083'" ]
+      test: [CMD-SHELL, "bash -c 'echo > /dev/tcp/127.0.0.1/9083'"]
       interval: 15s
       timeout: 5s
-      retries: 10
-      start_period: 60s
-
-    networks: [ tracelake ]
-
-
+      retries: 20
+      start_period: 180s
+    mem_limit: 1280m
+    networks: [tracelake]
 
   # ---------------------------------------------------------------- full: query and dashboards
   trino:
@@ -690,5 +702,6 @@ volumes:
   airflow-db:
   airflow-logs:
   grafana-data:
-  hive-metastore-db-data:
+  hive-metastore-db-data: # Preserved Hive 4 metadata; never mounted by Hive 3.
+  hive3-metastore-db-data:
   spark-ivy:

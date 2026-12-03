@@ -10,10 +10,10 @@ SUPPORTED_METASTORE_URI = "thrift://lakehouse-metastore:9083"
 
 def validate_metastore_uri(uri: str | None) -> None:
     """Fail before Hudi writes unless the supported opt-in catalog is selected."""
-    if uri and uri != SUPPORTED_METASTORE_URI:
+    if uri and uri not in {SUPPORTED_METASTORE_URI, "thrift://hive-metastore:9083"}:
         raise ValueError(
-            f"Hive Sync requires {SUPPORTED_METASTORE_URI}. "
-            "The original Hive 4 catalog and other endpoints are not supported."
+            f"Hive Sync requires the canonical Hive 3 service or {SUPPORTED_METASTORE_URI}. "
+            "Other endpoints are not supported; never attach Hive 3 to Hive 4 metadata."
         )
 
 
@@ -44,6 +44,11 @@ def trino_table_options(
                 "Use a fresh output to register the table."
             )
     elif metastore_uri:
+        filesystem = base_path.getFileSystem(conf)
+        if filesystem.exists(base_path) and len(filesystem.listStatus(base_path)):
+            raise ValueError(
+                f"Output {output} is nonempty without Hudi metadata; use an approved backfill"
+            )
         version = TRINO_HUDI_TABLE_VERSION
     else:
         return {}
