@@ -85,7 +85,7 @@ def z_score(train: DataFrame, recent: DataFrame) -> DataFrame:
         *[F.percentile_approx(name, 0.5).alias(f"median_{name}") for name in MIN_INCREASE],
     )
     spreads = (
-        train.join(centers, "service")
+        train.join(centers, "service", how="inner")
         .groupBy("service")
         .agg(
             *[
@@ -96,7 +96,7 @@ def z_score(train: DataFrame, recent: DataFrame) -> DataFrame:
             ]
         )
     )
-    stats = centers.join(spreads, "service").where(F.col("sample_count") >= 2)
+    stats = centers.join(spreads, "service", how="inner").where(F.col("sample_count") >= 2)
     distances = []
     for name, minimum in MIN_INCREASE.items():
         increase = F.col(name) - F.col(f"median_{name}")

@@ -104,7 +104,7 @@ def main() -> None:
         }
     if "silver" in stages or "gold" in stages:
         spans = _load_hudi(spark, args.spans, args.date)
-    if "silver" in stages:
+    if "silver" in stages and spans is not None:
         report["silver"] = silver_checks(spans)
         quarantine = spark.read.parquet(args.quarantine)
         report["silver"]["quarantine_rows"] = quarantine.count()
