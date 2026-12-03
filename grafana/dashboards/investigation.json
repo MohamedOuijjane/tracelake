@@ -17,6 +17,20 @@
           "rawSQL": "SELECT concat(caller, '->', callee) AS id, caller AS source, callee AS target, call_count AS mainstat, p95_ms AS secondarystat FROM hudi.gold.dependency_graph WHERE \"date\" = (SELECT max(\"date\") FROM hudi.gold.dependency_graph)"
         }
       ]
+    },
+    {
+      "id": 2,
+      "title": "Anomaly timeline",
+      "type": "table",
+      "gridPos": { "x": 0, "y": 12, "w": 24, "h": 8 },
+      "datasource": { "type": "trino-datasource", "uid": "trino" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": 1,
+          "rawSQL": "SELECT minute AS time, service, detector FROM hudi.gold.anomalies WHERE $__timeFilter(minute) ORDER BY minute DESC"
+        }
+      ]
     }
   ]
 }
