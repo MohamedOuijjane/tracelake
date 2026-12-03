@@ -36,6 +36,15 @@ official entrypoint's shell tracing of credentials. The image enables the S3A
 jars already shipped with its Hadoop 3.1.0 distribution, and retains PostgreSQL
 JDBC 42.7.5. Spark's Hadoop/S3A versions remain unchanged.
 
+The JDBC build stage permits HTTPS only for both initial requests and redirects,
+requires TLS 1.2 or newer, and verifies certificates against an explicitly
+installed CA bundle. The final image declares `USER hive:hive` (UID/GID 1000).
+Root is used only during the image build to provision directories. Runtime
+configuration, warehouse, logs and home directories belong to `hive`; the private
+configuration directory is mode 0700 and its generated XML is 0600. The startup
+script and JDBC jar are root-owned, read-only files, with traversable parent
+directories. No insecure TLS verification bypass is used.
+
 Trino is available on port **8084**, with its own `hudi` catalog pointing at
 `thrift://lakehouse-metastore:9083`. Existing Trino on port 8082 continues to
 use the original catalog. Dashboard connections must use the compatible Trino

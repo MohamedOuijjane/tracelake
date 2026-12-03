@@ -1,12 +1,23 @@
 FROM alpine:3.20 AS jdbc
-RUN apk add --no-cache curl \
-    && curl -fsSL \
+RUN apk add --no-cache ca-certificates curl \
+    && update-ca-certificates \
+    && curl --fail --silent --show-error --location \
+       --proto '=https' --proto-redir '=https' --tlsv1.2 \
+       --cacert /etc/ssl/certs/ca-certificates.crt \
        https://repo.maven.apache.org/maven2/org/postgresql/postgresql/42.7.5/postgresql-42.7.5.jar \
-       -o /postgres.jar
+       --output /postgres.jar
 
 FROM apache/hive:3.1.3
-COPY --from=jdbc /postgres.jar /opt/hive/lib/postgres.jar
+USER root
+RUN mkdir -p /opt/tracelake /home/hive/.beeline /opt/hive/logs /tmp/hive-warehouse /tmp/tracelake-hive-conf \
+    && chown -R hive:hive /home/hive /opt/hive/logs /tmp/hive-warehouse /tmp/tracelake-hive-conf \
+    && chmod 0750 /home/hive /home/hive/.beeline /opt/hive/logs /tmp/hive-warehouse \
+    && chmod 0700 /tmp/tracelake-hive-conf \
+    && chmod 0755 /opt/tracelake
+COPY --from=jdbc --chmod=0444 /postgres.jar /opt/hive/lib/postgres.jar
 # These dependencies ship with this official Hadoop 3.1.0 image.
 ENV HADOOP_CLASSPATH=/opt/hadoop/share/hadoop/tools/lib/hadoop-aws-3.1.0.jar:/opt/hadoop/share/hadoop/tools/lib/aws-java-sdk-bundle-1.11.271.jar
-COPY start-metastore.sh /opt/tracelake/start-metastore.sh
+ENV HOME=/home/hive
+COPY --chmod=0444 start-metastore.sh /opt/tracelake/start-metastore.sh
+USER hive:hive
 ENTRYPOINT ["bash", "/opt/tracelake/start-metastore.sh"]

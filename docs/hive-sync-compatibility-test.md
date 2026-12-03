@@ -201,3 +201,43 @@ values remained 200 ms. No manually named MinIO inspection or temporary
 configuration was used. Active runtime-secret checks against all three original
 milestone commits and final delivery files found zero matches. No generated
 data or log artifacts are part of the source diff.
+
+## Hive image security hardening validation
+
+SonarCloud reported unrestricted redirect protocols in the JDBC download and a
+missing explicit runtime user declaration. The base Hive 3.1.3 image actually
+used `hive` already, but the derived Dockerfile relied on that inherited setting.
+The hardened Dockerfile explicitly declares `USER hive:hive`, provisions writable
+runtime directories for that user, and keeps the JDBC jar/startup script read-only.
+The JDBC download uses HTTPS-only initial/redirect protocols, TLS 1.2 minimum,
+and an explicit verified CA bundle.
+
+Actual checks against the rebuilt image:
+
+- Image build and the pinned PostgreSQL JDBC HTTPS download succeeded.
+- Plain HTTP was rejected by the build-stage curl policy: exit 1.
+- Controlled local TLS fixture with a trusted test certificate: HTTPS exit 0.
+- The same trusted HTTPS fixture redirecting to HTTP: exit 1, `Protocol "http" disabled (in redirect)`.
+- The fixture certificate without its test CA in the trust bundle: exit 60, `SSL certificate problem: self-signed certificate`.
+- Image startup and schema validation succeeded against the existing isolated
+  PostgreSQL metadata database; Hive remained healthy. All schema, sequence,
+  table, DFS-location and NULL-column validation checks passed.
+- `/proc/1/status` confirmed real/effective UID and GID 1000, not root.
+- Private configuration directory/file modes were 0700/0600, owned by hive.
+  Warehouse/log/home directories were hive-owned 0750; the startup directory was
+  root-owned 0755. JDBC jar and startup script were root-owned 0444, and direct
+  write-access checks denied access for the runtime user.
+- Three-table Hudi/Hive Sync replay through the rebuilt metastore exited 0:
+  spans 4, service_calls 2, red_metrics 2. Both Silver snapshot and read-optimized
+  duration values remained 200 ms.
+- Actual Trino SHOW TABLES returned spans/service_calls in silver and red_metrics
+  in gold. Total/distinct-key counts were 4/4, 2/2 and 2/2, respectively;
+  max Silver duration was 200 ms and Gold p50 was 180 ms.
+- Final Compose configuration validation passed. Original storage volumes were
+  preserved. Hive 3.1.3 and Hudi 1.0.2 versions were unchanged.
+
+The initial hardened build exposed a Docker COPY directory-mode problem; the
+final image explicitly pre-creates the root-owned startup directory as 0755,
+while keeping its script 0444. Runtime assertions above passed on that final image.
+SonarCloud must re-analyze the approved push before the remote Quality Gate can
+be claimed as passing; its policy was not changed or suppressed.
