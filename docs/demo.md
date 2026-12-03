@@ -2,14 +2,14 @@
 
 A step by step demo of the whole platform, about 10 minutes, for one person on a laptop. Each step gives the command or URL, what to show on screen, and one sentence to say.
 
-Steps 1 to 4, 7 and 8 work on `develop` today. Steps 5, 6 and 9 and the detection part of step 7 depend on work still in progress: their commands are the ones that will be used, and they are listed under [To verify at integration](#to-verify-at-integration).
+Steps 1 to 4, 7 and 8 work on `develop` today (the detection part of step 7 with the Spark fixes merged). Steps 5, 6 and 9 depend on work still in progress: their commands are the ones that will be used, and they are listed under [To verify at integration](#to-verify-at-integration).
 
 ## Before you start
 
 | Item | Value |
 |---|---|
 | Machine | Linux or macOS laptop, 4 cores or more, Docker Engine 24+ with Compose v2.20+, GNU Make, `curl`, `python3` |
-| Docker memory | 8 GB given to Docker is enough (about 5 GB used once the stack is up); more if you also run Spark batch jobs |
+| Docker memory | 12 GB given to Docker: the full profile with k6, the Bronze stream and the Spark chain (`pipeline_loop`) uses about 9 GB. 8 GB is enough for the stack alone (about 5 GB used once it is up), not with the Spark chain |
 | Disk | about 20 GB free (images about 15 GB, plus volumes) |
 | `.env` | `cp .env.example .env` once. Logins for Grafana, Airflow and MinIO are in it |
 | First start | several minutes to pull and build the images, plus about 5 minutes for the first Spark job to download its packages (860 MB, cached afterwards in the `spark-ivy` volume) |
@@ -19,8 +19,13 @@ Do a full dry run the day before, so images are built and the Spark packages are
 
 ```
 make up-full
+K6_DURATION=60m make demo
 make bronze
+docker compose exec -d spark-master bash -c \
+  'bash /opt/tracelake/spark/submit.sh pipeline_loop > /tmp/pipeline_loop.log 2>&1'
 ```
+
+`pipeline_loop` runs Silver, Gold, anomaly detection and root cause every minute (see [spark/README.md](../spark/README.md#run-order-on-the-local-cluster)); leave it 15 minutes so the detection has a baseline.
 
 Open these tabs in advance:
 
@@ -124,14 +129,13 @@ curl -s -o /dev/null -w 'order took %{time_total} s\n' -X POST localhost:8000/ap
 
 Show: an order takes about 0.2 s before and a little over 2 s during F1. Measured on spans, the orders to payments call goes from about 90 ms to about 2100 ms while the payments SERVER span stays near 90 ms (the delay is in the network, see [loadgen/chaos](../loadgen/chaos/README.md)). Then, after Gold has a few minutes of F1, the `Latency p95 (ms)` panel in Grafana rises for orders and gateway.
 
-Then the detection result:
+Then the detection result, 3 to 4.5 minutes after `make chaos` (the loop runs 2 to 3 minutes behind real time):
 
 ```
-docker compose exec spark-master bash /opt/tracelake/spark/submit.sh anomaly_detection
-docker compose exec spark-master bash /opt/tracelake/spark/submit.sh root_cause
+docker compose exec spark-master tail -n 1 /tmp/pipeline_loop.log
 ```
 
-Show: in Kafka UI, topic `alerts`, the new alert; in the `root_cause` output, `payments` ranked first.
+Show: in Kafka UI, topic `alerts`, the new alerts for orders and gateway; in the last loop line, `"root_cause": "payments"`, with orders ranked after it.
 
 Say: "We slowed payments down on purpose; the platform sees orders and gateway get slower too, but names payments as the cause."
 
@@ -193,5 +197,5 @@ These parts depend on work still in progress and could not be run end to end on 
 
 - Step 5: Trino sees no `silver` or `gold` schema today. Silver is written to MinIO, but the tables are not registered in the Hive Metastore (Hudi hive sync is off). The Bronze stream also holds both Spark worker cores, so the batch jobs wait until it is stopped.
 - Step 6: the three panels read `hudi.gold.red_metrics`, so they stay empty until step 5 works.
-- Step 7, detection: `anomaly_detection.py` and `root_cause.py` fail at import on the Spark image (Python 3.10, `datetime.UTC` needs 3.11). The F1 latency part of step 7 works today.
+- Step 7, detection: works with `pipeline_loop` once the Spark fixes are merged (measured: F1 reported with root cause `payments` 3 to 4.5 minutes after it starts). Needs 12 GB of Docker memory with the full profile.
 - Step 9: all DAGs are paused by default, `data_quality` and `daily_performance_report` query the Silver and Gold tables of step 5, and the Gold refresh task in `daily_performance_report` is still a TODO.
