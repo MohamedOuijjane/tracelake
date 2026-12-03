@@ -12,6 +12,7 @@ import argparse
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
+from common.hudi import hive_sync_options, trino_table_options
 from common.spark_session import get_spark
 
 SPAN_KIND_SERVER = "SERVER"
@@ -56,6 +57,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--spans", default="s3a://silver/spans")
     p.add_argument("--output", default="s3a://gold/red_metrics")
     p.add_argument("--date", help="Recompute one day (yyyy-MM-dd)")
+    p.add_argument("--hive-metastore-uri", help="Register the output table in Hive over Thrift")
     return p.parse_args()
 
 
@@ -67,7 +69,13 @@ def main() -> None:
         spans = spans.where(F.col("date") == args.date)
     # TODO: switch to Hudi incremental query (hoodie.datasource.query.type=incremental)
     # and recompute only the minutes touched since the last commit.
-    red_metrics(spans).write.format("hudi").options(**HUDI_OPTIONS).mode("append").save(args.output)
+    table_options = trino_table_options(spark, args.output, args.hive_metastore_uri)
+    sync_options = hive_sync_options(
+        args.hive_metastore_uri, "gold", HUDI_OPTIONS["hoodie.table.name"]
+    )
+    red_metrics(spans).write.format("hudi").options(
+        **HUDI_OPTIONS, **table_options, **sync_options
+    ).mode("append").save(args.output)
     # TODO: gold.slo and gold.dependency_graph jobs build on this output.
 
 

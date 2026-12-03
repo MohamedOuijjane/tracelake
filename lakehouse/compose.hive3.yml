@@ -1,0 +1,87 @@
+# Independent opt-in stack. Never attach this database to the Hive 4 volume.
+name: tracelake-lakehouse
+services:
+  metastore-db:
+    image: postgres:16.4-alpine
+    environment:
+      POSTGRES_DB: ${HIVE_DB_NAME}
+      POSTGRES_USER: ${HIVE_DB_USER}
+      POSTGRES_PASSWORD: ${HIVE_DB_PASSWORD}
+    volumes:
+      - hive3-db:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [tracelake]
+  metastore:
+    image: tracelake/hive-metastore:3.1.3
+    build:
+      context: ./hive-metastore
+      dockerfile: Dockerfile.hive3
+    environment:
+      INITIALIZE_SCHEMA: ${HIVE3_INITIALIZE_SCHEMA:-false}
+      HIVE_DB_HOST: metastore-db
+      HIVE_DB_NAME: ${HIVE_DB_NAME}
+      HIVE_DB_USER: ${HIVE_DB_USER}
+      HIVE_DB_PASSWORD: ${HIVE_DB_PASSWORD}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      S3_ENDPOINT: http://minio:9000
+    depends_on:
+      metastore-db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD-SHELL, "bash -c 'echo > /dev/tcp/127.0.0.1/9083'"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    networks:
+      tracelake:
+        aliases: [lakehouse-metastore]
+  trino:
+    image: trinodb/trino:470
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports: ['8084:8080']
+    volumes:
+      - ./trino/catalog/hudi-hive3.properties:/etc/trino/catalog/hudi.properties:ro
+    mem_limit: 1500m
+    depends_on:
+      metastore:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, /usr/lib/trino/bin/health-check]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+    networks: [tracelake]
+  spark:
+    image: tracelake-spark:3.5.5
+    build:
+      context: ../spark
+    profiles: [tools]
+    entrypoint: [bash, /opt/tracelake/spark/submit.sh]
+    environment:
+      SPARK_MASTER_URL: local[2]
+      PYTHONPATH: /opt/tracelake/spark
+      PYSPARK_PYTHON: python3
+      S3_ENDPOINT: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes:
+      - ../spark:/opt/tracelake/spark:ro
+      - spark-ivy:/tmp/.ivy2
+    mem_limit: 2500m
+    networks: [tracelake]
+networks:
+  tracelake:
+    external: true
+    name: tracelake
+volumes:
+  hive3-db:
+  spark-ivy:

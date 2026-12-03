@@ -7,6 +7,7 @@ import argparse
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
+from common.hudi import hive_sync_options, trino_table_options
 from common.spark_session import get_spark
 from jobs.silver_spans import HUDI_OPTIONS as SPAN_HUDI_OPTIONS
 
@@ -49,13 +50,18 @@ def main() -> None:
     parser.add_argument("--spans", default="s3a://silver/spans")
     parser.add_argument("--output", default="s3a://silver/service_calls")
     parser.add_argument("--date", help="Process calls whose SERVER span starts on this UTC date")
+    parser.add_argument("--hive-metastore-uri", help="Register the output in Hive over Thrift")
     args = parser.parse_args()
 
     spark = get_spark("silver_service_calls")
     spans = spark.read.format("hudi").load(args.spans)
-    service_calls(spans, args.date).write.format("hudi").options(**HUDI_OPTIONS).mode(
-        "append"
-    ).save(args.output)
+    table_options = trino_table_options(spark, args.output, args.hive_metastore_uri)
+    sync_options = hive_sync_options(
+        args.hive_metastore_uri, "silver", HUDI_OPTIONS["hoodie.table.name"], read_optimized=True
+    )
+    service_calls(spans, args.date).write.format("hudi").options(
+        **HUDI_OPTIONS, **table_options, **sync_options
+    ).mode("append").save(args.output)
 
 
 if __name__ == "__main__":
