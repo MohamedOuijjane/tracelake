@@ -206,15 +206,16 @@ def run(
         bronze = bronze.where(F.col("date") == date)
     if since:
         bronze = bronze_since(bronze, since)
+    # Check the table format and the metastore first: a refused run must write nothing.
+    table_options = trino_table_options(spark, output, hive_metastore_uri)
+    sync_options = hive_sync_options(
+        hive_metastore_uri, "silver", HUDI_OPTIONS["hoodie.table.name"], read_optimized=True
+    )
     spans = flatten_spans(bronze).cache()
     try:
         valid, quarantine = split_valid(spans)
         # TODO: also publish quarantined rows to the otel.traces.dlq topic.
         quarantine.write.mode("append").parquet(quarantine_path)
-        table_options = trino_table_options(spark, output, hive_metastore_uri)
-        sync_options = hive_sync_options(
-            hive_metastore_uri, "silver", HUDI_OPTIONS["hoodie.table.name"], read_optimized=True
-        )
         deduplicate_spans(valid).write.format("hudi").options(
             **HUDI_OPTIONS, **table_options, **sync_options
         ).mode("append").save(output)
