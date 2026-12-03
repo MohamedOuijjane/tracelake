@@ -1,4 +1,4 @@
-﻿"""Controlled Kafka -> Bronze -> Silver -> Gold -> Trino test, with isolated namespaces."""
+"""Controlled Kafka -> Bronze -> Silver -> Gold -> Trino test, with isolated namespaces."""
 
 import json
 import os
