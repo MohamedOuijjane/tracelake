@@ -93,39 +93,71 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-def main() -> None:
-    args = parse_args()
-    spark = get_spark("anomaly_detection")
-    red = spark.read.format("hudi").load(args.red).dropna(subset=["service", *FEATURES])
+def score_end(red: DataFrame, now: datetime) -> datetime:
+    """End (exclusive) of the scoring window: the latest Gold minute, which may still be filling.
 
-    end = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    Silver and Gold run behind real time, so a window ending at the wall clock would score
+    minutes that have no data yet. Capped at the current minute.
+    """
+    latest = red.agg(F.max("minute")).first()[0]
+    current = now.astimezone(timezone.utc).replace(second=0, microsecond=0, tzinfo=None)
+    return min(latest, current) if latest else current
+
+
+def detect(
+    red: DataFrame,
+    model_path: str,
+    train_days: int,
+    k: int,
+    threshold: float,
+    z_threshold: float,
+    now: datetime | None = None,
+) -> DataFrame:
+    """Train on the history before the scoring window and return the alert rows."""
+    now = now or datetime.now(timezone.utc)
+    red = red.dropna(subset=["service", *FEATURES])
+    end = score_end(red, now)
     score_start = end - timedelta(minutes=SCORE_WINDOW_MINUTES)
-    train_start = end - timedelta(days=args.train_days)
+    train_start = end - timedelta(days=train_days)
     minute = F.col("minute")
-    train = red.where((minute >= train_start) & (minute < score_start))
-    recent = red.where((minute >= score_start) & (minute < end))
+    train = red.where((minute >= train_start) & (minute < score_start)).cache()
+    recent = red.where((minute >= score_start) & (minute < end)).cache()
 
-    anomalies = alert_rows(z_score(train, recent), args.z_threshold, "zscore")
+    anomalies = alert_rows(z_score(train, recent), z_threshold, "zscore")
     for row in recent.select("service").distinct().collect():
         service = row.service
         history = train.where(F.col("service") == service)
-        if history.select(*FEATURES).distinct().limit(args.k).count() < args.k:
+        if history.select(*FEATURES).distinct().limit(k).count() < k:
             continue
-        model = build_pipeline(args.k).fit(history)
-        model.write().overwrite().save(f"{args.model_path.rstrip('/')}/{service}")
+        model = build_pipeline(k).fit(history)
+        model.write().overwrite().save(f"{model_path.rstrip('/')}/{service}")
         scored = score(model, recent.where(F.col("service") == service))
-        anomalies = anomalies.unionByName(alert_rows(scored, args.threshold, "kmeans"))
+        anomalies = anomalies.unionByName(alert_rows(scored, threshold, "kmeans"))
+    return anomalies.withColumn("detected_at", F.lit(now.astimezone(timezone.utc).isoformat()))
 
-    alerts = anomalies.select(
+
+def publish(alerts: DataFrame, bootstrap: str, topic: str) -> int:
+    """Write alerts to Kafka, keyed by service. Returns how many were written."""
+    rows = alerts.select(
         F.col("service").alias("key"),
-        F.to_json(F.struct("service", "minute", "distance", *FEATURES, "detector")).alias("value"),
-    )
-    (
-        alerts.write.format("kafka")
-        .option("kafka.bootstrap.servers", args.bootstrap)
-        .option("topic", args.alerts_topic)
-        .save()
-    )
+        F.to_json(
+            F.struct("service", "minute", "distance", *FEATURES, "detector", "detected_at")
+        ).alias("value"),
+    ).cache()
+    rows.write.format("kafka").option("kafka.bootstrap.servers", bootstrap).option(
+        "topic", topic
+    ).save()
+    count = rows.count()
+    rows.unpersist()
+    return count
+
+
+def main() -> None:
+    args = parse_args()
+    spark = get_spark("anomaly_detection")
+    red = spark.read.format("hudi").load(args.red)
+    alerts = detect(red, args.model_path, args.train_days, args.k, args.threshold, args.z_threshold)
+    print(f"alerts published: {publish(alerts, args.bootstrap, args.alerts_topic)}")
     # TODO: tune threshold per cluster (for example p99.5 of training distances).
 
 

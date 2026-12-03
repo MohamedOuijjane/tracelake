@@ -88,10 +88,56 @@ def rank_candidates(
     )
 
 
+def data_end(calls: DataFrame, now: datetime) -> datetime:
+    """End of the recent window when none is given: the start of the latest minute with calls.
+
+    That minute may still be filling, so it is left out. Silver runs behind real time, so a
+    window ending at the wall clock would hold no calls. Capped at the current minute.
+    """
+    current = now.astimezone(timezone.utc).replace(second=0, microsecond=0)
+    latest = calls.agg(F.max("start_ts")).first()[0]
+    if latest is None:
+        return current
+    latest = latest.replace(second=0, microsecond=0, tzinfo=timezone.utc)
+    return min(latest, current)
+
+
+def run(
+    calls: DataFrame,
+    end: datetime | None = None,
+    recent_minutes: int = 1,
+    baseline_minutes: int = 15,
+    min_calls: int = 3,
+    latency_increase_ms: float = 500.0,
+    error_rate_increase: float = 0.2,
+    now: datetime | None = None,
+) -> dict:
+    """Rank root cause candidates for the recent window and return the result record."""
+    now = now or datetime.now(timezone.utc)
+    if end is None:
+        # Read only the last day: data_end scans start_ts.
+        day = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+        end = data_end(calls.where(F.col("date") >= day), now)
+    split = end - timedelta(minutes=recent_minutes)
+    start = split - timedelta(minutes=baseline_minutes)
+    changes = edge_changes(calls, start, split, end)
+    candidates = rank_candidates(changes, min_calls, latency_increase_ms, error_rate_increase)
+    return {
+        "detected_at": datetime.now(timezone.utc).isoformat(),
+        "window_start": split.isoformat(),
+        "window_end": end.isoformat(),
+        "root_cause": candidates[0]["callee"] if candidates else None,
+        "candidates": candidates,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--calls", default="s3a://silver/service_calls")
-    parser.add_argument("--end", help="Timezone-aware ISO timestamp for replay; defaults to now")
+    parser.add_argument(
+        "--end",
+        help="Timezone-aware ISO timestamp for replay; defaults to the latest complete minute",
+    )
     parser.add_argument("--recent-minutes", type=int, default=1)
     parser.add_argument("--baseline-minutes", type=int, default=15)
     parser.add_argument("--min-calls", type=int, default=3)
@@ -108,25 +154,20 @@ def main() -> None:
             raise ValueError
     except ValueError:
         parser.error("--end must include a timezone, for example 2026-11-29T12:00:00Z")
-    end = end.astimezone(timezone.utc) if end else datetime.now(timezone.utc)
-    split = end - timedelta(minutes=args.recent_minutes)
-    start = split - timedelta(minutes=args.baseline_minutes)
+    end = end.astimezone(timezone.utc) if end else None
 
     spark = get_spark("root_cause")
     try:
-        calls = spark.read.format("hudi").load(args.calls)
-        changes = edge_changes(calls, start, split, end)
-        candidates = rank_candidates(
-            changes, args.min_calls, args.latency_increase_ms, args.error_rate_increase
+        result = run(
+            spark.read.format("hudi").load(args.calls),
+            end,
+            args.recent_minutes,
+            args.baseline_minutes,
+            args.min_calls,
+            args.latency_increase_ms,
+            args.error_rate_increase,
         )
-        result = {
-            "detected_at": datetime.now(timezone.utc).isoformat(),
-            "window_start": split.isoformat(),
-            "window_end": end.isoformat(),
-            "root_cause": candidates[0]["callee"] if candidates else None,
-            "candidates": candidates,
-        }
-        print(json.dumps(result))
+        print(json.dumps(result, default=str))
     finally:
         spark.stop()
 
