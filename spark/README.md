@@ -50,16 +50,15 @@ docker compose stop trino airflow-webserver airflow-scheduler hive-metastore hiv
 ## Run order on the local cluster
 
 ```
-make up-full
-K6_DURATION=60m make demo      # traffic
-make bronze                    # 1. Bronze stream, one core, in the background
-docker compose exec -d spark-master bash -c \
-  'bash /opt/tracelake/spark/submit.sh pipeline_loop > /tmp/pipeline_loop.log 2>&1'
-                               # 2. to 5. Silver, service calls, Gold, anomaly detection,
+make demo-lite                 # full profile without Kafka UI and Airflow, k6 for 60 minutes
+make bronze                    # 1. Bronze stream, one core; returns once it has an executor
+make loop                      # 2. to 5. Silver, service calls, Gold, anomaly detection,
                                #    root cause, every minute on the last 5 minutes
 ```
 
-The first cycle after a pause should catch up: run `pipeline_loop --cycles 1 --since-minutes 60` first. A cycle takes 75 to 150 seconds on a laptop (for example Silver 23 s, service calls 9 s, Gold 7 s, anomaly detection with training 33 s, root cause 3 s; Silver grows with the uncompacted log files, see Known issues), and the analysed window ends 2 to 3 minutes behind the wall clock. A fault is reported 3 to 4.5 minutes after it starts. Each cycle appends its root cause result to `detections.jsonl` in its data directory, `/var/lib/tracelake/pipeline_loop` in `spark-master`. The job only writes under its data root, `/var/lib/tracelake` (created by the Spark image, owned by `spark`, mode 0700; `TRACELAKE_DATA_ROOT` to change it). The job creates its data directory, `pipeline_loop` under that root, readable by its owner only. `--detections` names a file inside it; a path that leads outside, also through a link, is refused.
+Run each command after the previous one has returned. On a new `spark-ivy` volume the first `spark-submit` downloads the packages (about 860 MB), and two `spark-submit` runs downloading at the same time corrupt the cache (`unresolved dependency`): `make bronze` returns only once Bronze has an executor, which means the download is done ([guard.sh](guard.sh) checks the driver process and the master's application list). `make loop` refuses to start before Bronze has written a Parquet file to `s3a://bronze/otel_traces` (the Silver step fails on an empty folder) and while a `pipeline_loop` already runs.
+
+The first cycle after a pause should catch up: run `make catchup` before `make loop`. It runs `pipeline_loop --cycles 1 --since-minutes 60`, with the same Bronze check, and refuses to run while `pipeline_loop` runs: both need the second worker core and write the same tables. A cycle takes 75 to 150 seconds on a laptop (for example Silver 23 s, service calls 9 s, Gold 7 s, anomaly detection with training 33 s, root cause 3 s; Silver grows with the uncompacted log files, see Known issues), and the analysed window ends 2 to 3 minutes behind the wall clock. A fault is reported 3 to 4.5 minutes after it starts. Each cycle appends its root cause result to `detections.jsonl` in its data directory, `/var/lib/tracelake/pipeline_loop` in `spark-master`. The job only writes under its data root, `/var/lib/tracelake` (created by the Spark image, owned by `spark`, mode 0700; `TRACELAKE_DATA_ROOT` to change it). The job creates its data directory, `pipeline_loop` under that root, readable by its owner only. `--detections` names a file inside it; a path that leads outside, also through a link, is refused.
 
 With `--hive-metastore-uri thrift://lakehouse-metastore:9083`, `pipeline_loop` passes the URI to Silver, service calls and Gold, which write Hudi table version 6 and register the tables in the Hive 3 metastore of [lakehouse/compose.hive3.yml](../lakehouse/compose.hive3.yml) (see [docs/lakehouse.md](../docs/lakehouse.md)). Tables already written without it use a newer timeline layout and are refused: register into new output paths.
 

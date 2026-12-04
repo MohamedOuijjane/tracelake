@@ -82,7 +82,7 @@ make order
 
 - Docker Engine 24+ with Docker Compose v2.20+
 - GNU Make
-- RAM available to Docker: 8 GB is enough for the `full` profile (about 5 GB used once it is up, measured on a laptop with 8 GB given to Docker Desktop). With the Spark chain running beside it (Bronze stream and `pipeline_loop`, see [spark/README.md](spark/README.md#cores-and-memory)), give Docker 12 GB: about 9 GB is used.
+- RAM available to Docker: 8 GB is enough for the `full` profile (about 5 GB used once it is up, measured on a laptop with 8 GB given to Docker Desktop). With the Spark chain running beside it (Bronze stream and `pipeline_loop`, see [spark/README.md](spark/README.md#cores-and-memory)), give Docker 12 GB and start with `make demo-lite`: the measured peaks add up to 11.2 GiB with everything running (see [Memory on demo day](#memory-on-demo-day)).
 - About 20 GB of free disk: the images take about 15 GB, plus the build cache and the volumes.
 - First start: `make up-full` pulls and builds the images, which takes several minutes the first time (the Java services and the Hive Metastore image are the slowest), and the first Spark job downloads its packages into the `spark-ivy` volume (about 860 MB, about 5 minutes). Later starts take 2 to 3 minutes.
 
@@ -98,15 +98,37 @@ make order
 cp .env.example .env
 make up-full     # full profile, builds the images, waits until every service is healthy
 make order       # one food order through the gateway
-make demo        # k6 traffic (lunch profile, 2 minutes by default)
-make bronze      # start the Bronze streaming job on the Spark cluster
+make demo        # k6 traffic (lunch profile, K6_DURATION, 60 minutes by default)
+make bronze      # start the Bronze streaming job, returns once it has a Spark executor
+make loop        # start pipeline_loop (Silver, Gold, detection every minute)
 ```
+
+For the Spark chain, keep this order and run each command after the previous one has returned: `make bronze`, then `make loop`. On a new `spark-ivy` volume, the first Spark job downloads about 860 MB of packages, and two jobs downloading at the same time corrupt the cache; `make bronze` returns only once that download is done. `make loop` refuses to start before Bronze has written its first file.
 
 `make up` starts only the `core` profile. Kafka topics are created at startup by `kafka-init`; `make topics` runs the same script again.
 
 `make demo` starts only what is missing and never rebuilds or recreates running containers, so a job running on the Spark cluster (for example `make bronze`) keeps running. After a code change, run `make up-full`, which rebuilds the images.
 
 Stop with `make down`. Remove all data with `make clean`. A step by step demo of the whole platform is in [docs/demo.md](docs/demo.md).
+
+### Demo day
+
+```
+make demo-lite   # full profile and k6, without Kafka UI and Airflow
+make bronze
+make loop
+make airflow-on  # only for the Airflow step, then make airflow-off
+```
+
+### Memory on demo day
+
+Peaks measured with `docker stats` on a fresh install, with k6, Bronze, `pipeline_loop`, Grafana and Airflow running and an F1 fault injected: spark-master 3.0 GiB, spark-worker 2.1 GiB, trino 1.3 GiB, the whole stack 11.2 GiB on 12 GB of Docker memory. The host (16 GB) had 820 MB left at the peak. So:
+
+- Use `make demo-lite`, which leaves out Kafka UI and Airflow; start Airflow only when you show it (`make airflow-on`, `make airflow-off`).
+- Close the browser except one window, and every other application.
+- Never run `make catchup` or `lakehouse_verify` while `pipeline_loop` runs: they wait for a worker core the loop holds, and their driver adds to spark-master beside the loop. `make catchup` refuses to run while the loop runs.
+
+The full table is in [docs/demo.md](docs/demo.md#memory-on-demo-day).
 
 ## Make targets
 
@@ -116,14 +138,18 @@ Stop with `make down`. Remove all data with `make clean`. A step by step demo of
 |---|---|
 | `make up` | Start the `core` profile (Kafka, MinIO, Spark) |
 | `make up-full` | Start the `full` profile, rebuilding images, and wait until every service is healthy |
-| `make demo` | Start what is missing plus the k6 load generator, without recreating running containers |
+| `make demo` | Start what is missing plus k6 for `K6_DURATION` (default 60m), without recreating running containers |
+| `make demo-lite` | Same as `make demo` without Kafka UI and Airflow, for 12 GB of Docker memory |
+| `make airflow-on`, `make airflow-off` | Start Airflow (webserver, scheduler, Postgres) on a running stack, stop it again |
 | `make down` | Stop all containers, keep volumes |
 | `make clean` | Stop all containers and remove volumes |
 | `make ps`, `make logs s=<service>` | Container status, follow logs |
 | `make topics` | Create the Kafka topics (idempotent) |
 | `make seed` | Push sample OTLP spans to `otel.traces` (useful with `core` only) |
 | `make order` | Place one food order through the gateway |
-| `make bronze` | Start the Bronze streaming job (log: `/tmp/bronze_ingest.log` in `spark-master`) |
+| `make bronze` | Start the Bronze streaming job and wait until it has an executor (log: `/tmp/bronze_ingest.log` in `spark-master`) |
+| `make loop` | Start `pipeline_loop` once Bronze has a file; refused if it already runs (log: `/tmp/pipeline_loop.log`) |
+| `make catchup` | One `pipeline_loop` cycle over the last 60 minutes (`CATCHUP_MINUTES`); refused while `pipeline_loop` runs |
 | `make dlq-peek`, `make bad-message` | Read `otel.traces.dlq`, send one malformed message to `otel.traces` |
 | `make chaos`, `make chaos FAULT=F2` | Inject fault F1 (2 s latency on payments) or F2 (errors on restaurants) |
 | `make heal`, `make chaos-status` | Clear every fault, show active faults and the open incident |
