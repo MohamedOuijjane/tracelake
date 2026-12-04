@@ -132,8 +132,9 @@ spark.sql("CALL run_compaction(op => 'schedule', path => 's3a://silver/service_c
 spark.sql("CALL run_compaction(op => 'run', path => 's3a://silver/service_calls', options => 'hoodie.write.table.version=6,hoodie.write.auto.upgrade=false')").show()
 ```
 
-Both Silver tables need compaction for freshness. The existing Airflow maintenance
-DAG is a scheduling skeleton; automatic compaction is not delivered by this MVP.
+Both Silver tables need compaction for freshness. The [Airflow maintenance DAG](../airflow/README.md#spark-jobs-from-the-scheduler)
+schedules compaction and cleaning for `silver.spans`. The commands above also cover
+`silver.service_calls`.
 Partition metadata is synced on writes. A sync failure can follow a successful
 Hudi commit, so inspect the table before retrying; do not delete its data.
 
