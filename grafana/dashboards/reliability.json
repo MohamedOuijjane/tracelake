@@ -1,0 +1,36 @@
+{
+  "uid": "reliability",
+  "title": "Reliability",
+  "schemaVersion": 39,
+  "timezone": "utc",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Minutes with anomalies by service",
+      "type": "table",
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 8 },
+      "datasource": { "type": "trino-datasource", "uid": "trino" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": 1,
+          "rawSQL": "SELECT service, COUNT(DISTINCT minute) AS anomaly_minutes FROM hudi.gold.anomalies WHERE $__timeFilter(minute) GROUP BY service ORDER BY anomaly_minutes DESC, service"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Availability and error budget",
+      "type": "table",
+      "gridPos": { "x": 0, "y": 8, "w": 24, "h": 8 },
+      "datasource": { "type": "trino-datasource", "uid": "trino" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": 1,
+          "rawSQL": "SELECT * FROM hudi.gold.slo WHERE $__timeFilter(window_end) ORDER BY window_end DESC, service"
+        }
+      ]
+    }
+  ]
+}
