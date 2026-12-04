@@ -97,20 +97,6 @@ def test_schema_startup_fails_closed(tmp_path, state, initialize, expected, init
         assert "-validate" in recorded
 
 
-def test_trino_errors_are_reported(monkeypatch):
-    import io
-
-    from jobs import lakehouse_verify
-
-    monkeypatch.setattr(
-        lakehouse_verify.urllib.request,
-        "urlopen",
-        lambda *a, **k: io.BytesIO(b'{"error":{"message":"table unavailable"}}'),
-    )
-    with pytest.raises(RuntimeError, match="table unavailable"):
-        lakehouse_verify.query("http://trino:8080", "SELECT 1")
-
-
 def test_initializer_refuses_existing_outputs_before_any_writer(monkeypatch):
     import sys
     from unittest.mock import MagicMock

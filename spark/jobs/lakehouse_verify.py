@@ -5,9 +5,11 @@ existing Bronze through the existing writers; it never seeds or overwrites Bronz
 """
 
 import argparse
+import http.client
 import json
+import re
 import time
-import urllib.request
+import urllib.parse
 
 from common.spark_session import get_spark
 from jobs import gold_red_metrics, silver_service_calls, silver_spans
@@ -15,35 +17,91 @@ from jobs import gold_red_metrics, silver_service_calls, silver_spans
 TABLES = [("silver", "spans"), ("silver", "service_calls"), ("gold", "red_metrics")]
 
 
+TRUSTED_TRINO_ORIGIN = "http://trino:8080"
+
+
+def _trino_target(url, *, endpoint=False):
+    """Validate a URL before using its request target on the fixed Trino connection."""
+    if (
+        not isinstance(url, str)
+        or not url
+        or any(ord(char) <= 32 or ord(char) >= 127 for char in url)
+        or "\\" in url
+        or "#" in url
+        or re.search(r"%(?![0-9a-fA-F]{2})", url)
+    ):
+        raise ValueError("Malformed Trino URL")
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        origin = (parsed.scheme, parsed.hostname, parsed.port)
+    except ValueError as error:
+        raise ValueError("Malformed Trino URL") from error
+    if (
+        origin != ("http", "trino", 8080)
+        or parsed.netloc != "trino:8080"
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise ValueError(f"Trino URL must use trusted origin {TRUSTED_TRINO_ORIGIN}")
+    if endpoint:
+        if parsed.path not in ("", "/") or "?" in url:
+            raise ValueError("Trino endpoint must be the trusted origin without a path or query")
+        return "/v1/statement"
+    try:
+        decoded = urllib.parse.unquote(
+            parsed.path + ("?" + parsed.query if parsed.query else ""), errors="strict"
+        )
+    except UnicodeError as error:
+        raise ValueError("Malformed Trino pagination path") from error
+    if (
+        not parsed.path.startswith("/v1/statement/")
+        or any(ord(char) <= 32 or ord(char) >= 127 for char in decoded)
+        or "\\" in decoded
+        or any(segment in (".", "..") for segment in decoded.split("/"))
+    ):
+        raise ValueError("Invalid Trino pagination path")
+    return parsed.path + ("?" + parsed.query if parsed.query else "")
+
+
 def query(endpoint, sql):
-    request = urllib.request.Request(
-        endpoint.rstrip("/") + "/v1/statement",
-        data=sql.encode(),
-        headers={"X-Trino-User": "lakehouse-verification"},
-    )
+    target = _trino_target(endpoint, endpoint=True)
+    # The network destination is literal, never derived from response content.
+    # HTTPConnection ignores proxy environment variables and does not follow redirects.
+    connection = http.client.HTTPConnection("trino", 8080, timeout=30)
+    method, body = "POST", sql.encode()
     rows = []
     deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            result = json.load(response)
-        if "error" in result:
-            raise RuntimeError(result["error"]["message"])
-        rows.extend(result.get("data", []))
-        if "nextUri" not in result:
-            print("TRINO", sql, rows, flush=True)
-            return rows
-        request = urllib.request.Request(
-            result["nextUri"], headers={"X-Trino-User": "lakehouse-verification"}
-        )
-        time.sleep(0.1)
-    raise TimeoutError(f"Trino query exceeded 120 seconds: {sql}")
+    try:
+        while time.monotonic() < deadline:
+            connection.request(
+                method, target, body=body, headers={"X-Trino-User": "lakehouse-verification"}
+            )
+            with connection.getresponse() as response:
+                if 300 <= response.status < 400:
+                    raise RuntimeError("Trino redirects are not allowed")
+                if response.status != 200:
+                    raise RuntimeError(f"Trino HTTP request failed: {response.status}")
+                result = json.load(response)
+            if "error" in result:
+                raise RuntimeError(result["error"]["message"])
+            rows.extend(result.get("data", []))
+            if "nextUri" not in result:
+                print("TRINO", sql, rows, flush=True)
+                return rows
+            target = _trino_target(result["nextUri"])
+            method, body = "GET", None
+            time.sleep(0.1)
+        raise TimeoutError(f"Trino query exceeded 120 seconds: {sql}")
+    finally:
+        connection.close()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--initialize-empty-outputs", action="store_true")
-    parser.add_argument("--trino-url", default="http://trino:8080")
+    parser.add_argument("--trino-url", default=TRUSTED_TRINO_ORIGIN)
     args = parser.parse_args()
+    _trino_target(args.trino_url, endpoint=True)
     spark = get_spark("lakehouse-canonical-verification", include_packages=False)
     spark.sparkContext.setLogLevel("WARN")
     try:
