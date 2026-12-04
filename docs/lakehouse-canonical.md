@@ -6,6 +6,11 @@ Do not launch `lakehouse/compose.hive3.yml` alongside it; that file is a legacy
 compatibility-test stack, not the team deployment. Stop any previously launched
 test stacks after checking their ownership and active work; preserve their volumes.
 
+Run only one canonical Hive/Trino deployment on the shared `tracelake` network.
+A different Compose project name alone does not isolate the default service DNS
+aliases or published ports. Test fresh metadata with a separate database and the
+one-shot initializer, not a second long-running Hive/Trino deployment.
+
 ## Bash-first startup
 
 From a clean checkout with Docker Compose v2, Bash and Make available:
@@ -197,3 +202,82 @@ policy before enabling maintenance. PRs #76/#77 also query `gold.anomalies`,
 Their producers/registration require Ali and Ilyas to coordinate; this change
 preserves those SQL contracts and does not invent replacement tables. Remote CI
 has not run for this unpublished branch.
+
+
+## Hive3 bootstrap DNS collision and safe recovery ? 2026-12-04
+
+The observed `BUCKETING_COLS already exists` failure was a wrong-server connection,
+not duplicate DDL or an old schema in the new canonical volume. The canonical and
+previous validation PostgreSQL containers both advertised `hive-metastore-db` on
+the same shared network. The canonical database had zero public tables; the
+validation database had 74. The duplicate-table error was recorded in the
+**validation PostgreSQL log**, not the canonical PostgreSQL log.
+
+The actual failed image's `hive-schema-3.1.0.postgres.sql` contains one CREATE for
+BUCKETING_COLS (its first CREATE TABLE) and explicitly selects public. The shipped
+HiveSchemaTool bytecode contains `!autocommit on`, matching the
+[Hive 3.1.3 schema runner](https://github.com/apache/hive/blob/rel/release-3.1.3/beeline/src/java/org/apache/hive/beeline/HiveSchemaTool.java).
+The read-only guard and schema runner open separate JDBC connections. An ambiguous
+Docker hostname allowed the guard to observe an empty database and DDL to reach
+the already-initialized other server. No transaction rollback is needed to explain
+why the inspected canonical database stayed empty.
+
+Root Compose now advertises `${COMPOSE_PROJECT_NAME}-hive3-metastore-db` only on
+its database service, and both initializer and server use that exact project-scoped
+host. Default startup resolves `tracelake-hive3-metastore-db`; `-p` produces a
+different alias. Service names, credentials, schema guards, metadata volumes,
+Trino endpoint/port and consumer configuration are unchanged.
+
+For safe recovery:
+
+1. Identify the exact old test containers, inspect active work and stop only the
+   verified idle test deployment that owns the colliding DNS aliases/port 8082.
+   Keep its containers and volumes. Do not run `down -v`, `volume rm` or any SQL DROP.
+2. From this checkout with the same existing environment file, apply the metadata
+   service configuration: `docker compose --env-file .env --profile full up -d hive-metastore-db`.
+3. Run `docker compose --env-file .env --profile full run --no-deps hive-metastore-init initialize`.
+   The guard initializes only an empty public schema or validates an existing
+   compatible schema. On partial/incompatible metadata or connection errors, stop
+   and investigate; do not reset or edit VERSION to bypass validation.
+4. Resume normal `make up-full`, or the equivalent root Compose startup with
+   `--env-file` pointing at the existing valid file. An empty fresh metastore needs
+   the supported writers/Hive Sync to register existing Hudi tables before SQL
+   table queries; do not overwrite or downgrade their stored data.
+
+An isolated fresh database in the canonical Hive3 PostgreSQL is used for the
+regression; no second metastore/Trino service is needed. The three real Compose
+regressions can run independently of Spark with:
+
+```bash
+python spark/tests/test_hive_metastore_routing.py -v
+```
+
+They verify both default and overridden project interpolation, unique metadata
+routing, preserved Hive3 storage selection and the unchanged published Trino port.
+
+
+Validation of this routing fix:
+
+- With the old validation PostgreSQL still running on the shared network, a fresh
+  isolated database in the canonical Hive3 PostgreSQL initialized successfully:
+  74 public tables, schema version 3.1.0. Repeating initialization validated without
+  re-running DDL. No additional PostgreSQL/Hive/Trino stack was created.
+- Separate partial and incompatible test databases were rejected; their sentinel
+  row and simulated 4.0.0 VERSION remained unchanged. Test databases were retained.
+- After verifying zero active Trino queries, only the three identified previous
+  validation containers were stopped. Their containers and volumes were retained.
+- Canonical initialization then succeeded on the previously empty `metastore_db`.
+  A dependency-ordered stop/start of canonical PostgreSQL, Hive and Trino passed;
+  all three services were healthy and the same 74-table schema persisted.
+- Before and after restart, canonical Trino on 8082 returned SELECT 1 = 1,
+  SHOW SCHEMAS FROM hudi = default/information_schema, and no tables in default.
+  This confirms the fresh catalog, not the old validation catalog, was queried.
+  Existing Hudi files remain in MinIO and need normal Hive Sync registration;
+  the earlier 350/64/6 SQL evidence does not describe this new empty catalog.
+- 139 Spark tests passed. Three Docker-CLI routing tests were skipped inside the
+  test container and passed separately on the host. Ruff 0.9.6 lint and formatting
+  passed across 42 Python files; root Compose configuration validation passed.
+
+The canonical Lakehouse is ready for team integration testing of registration and
+pipeline/consumer flows. This fix does not establish full-demo acceptance or
+perform any Hudi writes, data backfill, schema reset or destructive cleanup.

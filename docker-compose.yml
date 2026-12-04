@@ -561,7 +561,10 @@ services:
       timeout: 5s
       retries: 10
     mem_limit: 256m
-    networks: [tracelake]
+    networks:
+      tracelake:
+        # The shared network may contain other Compose projects with the same service name.
+        aliases: ["${COMPOSE_PROJECT_NAME}-hive3-metastore-db"]
 
 
   # Hive 3 owns a fresh metadata volume. Never point it at the Hive 4 volume.
@@ -572,7 +575,7 @@ services:
       dockerfile: Dockerfile.hive3
     profiles: *full-profiles
     environment: &hive3-environment
-      HIVE_DB_HOST: hive-metastore-db
+      HIVE_DB_HOST: ${COMPOSE_PROJECT_NAME}-hive3-metastore-db
       HIVE_DB_NAME: ${HIVE_DB_NAME}
       HIVE_DB_USER: ${HIVE_DB_USER}
       HIVE_DB_PASSWORD: ${HIVE_DB_PASSWORD}
