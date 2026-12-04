@@ -14,6 +14,14 @@ set -euo pipefail
 JOB="${1:?usage: submit.sh <job_name> [args]}"
 shift
 
+# Canonical writers register compatible new tables by default. argparse accepts
+# an explicit job argument after this default, so controlled tests can select a catalog.
+case "$JOB" in
+  pipeline_loop|silver_spans|silver_service_calls|gold_red_metrics)
+    set -- --hive-metastore-uri "${HIVE_METASTORE_URI:-thrift://hive-metastore:9083}" "$@"
+    ;;
+esac
+
 # Keep in sync with spark/common/spark_session.py
 PACKAGES="org.apache.hudi:hudi-spark3.5-bundle_2.12:1.0.2,org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.5,org.apache.hadoop:hadoop-aws:3.3.4"
 # The Hudi bundle must also be on the driver and executor class path. Loaded only through

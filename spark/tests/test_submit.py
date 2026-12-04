@@ -42,7 +42,13 @@ def test_submit_settings_can_be_overridden(tmp_path):
     )
     assert "spark.cores.max=2" in argv
     assert "spark.executor.memory=1g" in argv
-    assert argv[-3:] == ["/opt/tracelake/spark/jobs/silver_spans.py", "--date", "2026-11-09"]
+    assert argv[-5:] == [
+        "/opt/tracelake/spark/jobs/silver_spans.py",
+        "--hive-metastore-uri",
+        "thrift://hive-metastore:9083",
+        "--date",
+        "2026-11-09",
+    ]
 
 
 def test_submit_puts_the_hudi_bundle_on_the_class_path(tmp_path):

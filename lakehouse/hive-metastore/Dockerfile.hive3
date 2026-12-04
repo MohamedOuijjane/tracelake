@@ -14,10 +14,13 @@ RUN mkdir -p /opt/tracelake /home/hive/.beeline /opt/hive/logs /tmp/hive-warehou
     && chmod 0750 /home/hive /home/hive/.beeline /opt/hive/logs /tmp/hive-warehouse \
     && chmod 0700 /tmp/tracelake-hive-conf \
     && chmod 0755 /opt/tracelake
+# Use only the repository-pinned JDBC driver; the bundled legacy driver cannot authenticate with fresh PostgreSQL SCRAM credentials.
+RUN rm /opt/hive/lib/postgresql-9.4.1208.jre7.jar
 COPY --from=jdbc --chmod=0444 /postgres.jar /opt/hive/lib/postgres.jar
 # These dependencies ship with this official Hadoop 3.1.0 image.
 ENV HADOOP_CLASSPATH=/opt/hadoop/share/hadoop/tools/lib/hadoop-aws-3.1.0.jar:/opt/hadoop/share/hadoop/tools/lib/aws-java-sdk-bundle-1.11.271.jar
 ENV HOME=/home/hive
 COPY --chmod=0444 start-metastore.sh /opt/tracelake/start-metastore.sh
+COPY --chmod=0444 schema-state.groovy /opt/tracelake/schema-state.groovy
 USER hive:hive
 ENTRYPOINT ["bash", "/opt/tracelake/start-metastore.sh"]

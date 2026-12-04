@@ -1,9 +1,9 @@
-﻿# Lakehouse MVP: Hive Sync and Trino
+# Lakehouse MVP: Hive Sync and Trino
 
-The opt-in Hive 3.1.3 stack supports Hudi 1.0.2 Hive Sync with Spark 3.5.5
-and Trino 470. The original main Compose Hive 4.0.1 service remains unchanged.
-Hive 4 rejects this writer's legacy `get_table` Thrift call after the data commit.
-See [recorded compatibility results](hive-sync-compatibility-test.md).
+The supported team deployment is now the root Compose stack. Follow
+[canonical startup, verification and recovery](lakehouse-canonical.md).
+The separate-stack instructions below are retained as historical compatibility
+test procedures; do not launch that stack alongside the canonical deployment.
 
 ## Start the compatible catalog
 
@@ -69,15 +69,12 @@ docker compose --env-file $envFile -f $compose run --rm spark silver_service_cal
 docker compose --env-file $envFile -f $compose run --rm spark gold_red_metrics --hive-metastore-uri thrift://lakehouse-metastore:9083
 ```
 
-The CLI flags also work with `spark/submit.sh` in an existing cluster that mounts
-this feature version of `spark`. A container mounting `develop` lacks those flags.
-Omitting the flag leaves registration disabled. A non-empty URI must exactly equal
-`thrift://lakehouse-metastore:9083`; other endpoints, including the original Hive 4
-service, fail before Hudi storage access. No unsupported-endpoint override is provided. New synced tables use Hudi table
-version 6 / timeline layout 1, understood by Trino 470. Existing tables retain
-their version and cannot auto-upgrade through these writers. Registration of
-an existing layout 2 table fails before writing: choose a fresh output and
-backfill it explicitly; this feature does not downgrade existing data.
+The root deployment uses `thrift://hive-metastore:9083`; the legacy test stack
+uses `thrift://lakehouse-metastore:9083`. Both endpoints are supported by the
+writer guard, and must resolve to Hive 3. New synced tables use Hudi version 6 /
+layout 1. Existing versions are preserved and cannot auto-upgrade; incompatible
+layout-2 tables require an approved copy-based backfill. The root submission
+script enables sync by default; direct Python entrypoints require the explicit flag.
 
 | SQL table | Default MinIO path | Type | Key | Precombine |
 |---|---|---|---|---|

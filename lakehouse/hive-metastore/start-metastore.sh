@@ -25,8 +25,14 @@ xml_property() {
     printf '</configuration>\n'
 } > "$HIVE_CONF_DIR/hive-site.xml"
 export HADOOP_CLIENT_OPTS="${HADOOP_CLIENT_OPTS:-} -Xmx768m"
-if [[ "${INITIALIZE_SCHEMA:-false}" == "true" ]]; then
-    # Explicit opt-in, only for a fresh dedicated Hive 3 database.
+# JDBC preflight checks the actual database, not error-message text. Never infer
+# an empty schema from authentication/network failures or initialize over Hive 4.
+state=$(java -cp "$HIVE_HOME/lib/*" groovy.ui.GroovyMain /opt/tracelake/schema-state.groovy)
+if [[ "$state" == empty ]]; then
+    if [[ "${INITIALIZE_SCHEMA:-false}" != true ]]; then
+        echo "Empty metadata database: run the hive-metastore-init service first" >&2
+        exit 1
+    fi
     "$HIVE_HOME/bin/schematool" -dbType postgres -initSchema
 fi
 "$HIVE_HOME/bin/schematool" -dbType postgres -info

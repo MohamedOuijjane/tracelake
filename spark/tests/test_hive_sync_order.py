@@ -18,6 +18,6 @@ def test_refused_metastore_writes_no_quarantine_rows(spark, tmp_path):
             str(bronze),
             str(tmp_path / "spans"),
             str(quarantine),
-            hive_metastore_uri="thrift://hive-metastore:9083",
+            hive_metastore_uri="thrift://unsupported-metastore:9083",
         )
     assert not quarantine.exists()

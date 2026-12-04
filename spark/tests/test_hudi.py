@@ -79,17 +79,9 @@ def test_unsynced_existing_table_is_not_downgraded(spark):
     )
 
 
-def test_original_hive4_is_rejected_before_storage_access():
-    from unittest.mock import MagicMock
-
-    import pytest
-
-    spark = MagicMock()
-    with pytest.raises(ValueError, match="original Hive 4"):
-        trino_table_options(spark, "s3a://silver/spans", "thrift://hive-metastore:9083")
-    assert spark.mock_calls == []
-    with pytest.raises(ValueError, match="original Hive 4"):
-        hive_sync_options("thrift://hive-metastore:9083", "silver", "spans")
+def test_canonical_hive3_endpoint_is_supported():
+    options = hive_sync_options("thrift://hive-metastore:9083", "silver", "spans")
+    assert options["hoodie.datasource.hive_sync.metastore.uris"] == "thrift://hive-metastore:9083"
 
 
 def test_unrecognized_sync_endpoints_fail_closed():
@@ -97,3 +89,18 @@ def test_unrecognized_sync_endpoints_fail_closed():
 
     with pytest.raises(ValueError, match="not supported"):
         hive_sync_options("thrift://unknown:9083", "gold", "red_metrics")
+
+
+def test_nonempty_unregistered_output_is_rejected_before_creation():
+    from unittest.mock import MagicMock
+
+    import pytest
+
+    spark = MagicMock()
+    path = spark.sparkContext._jvm.org.apache.hadoop.fs.Path.return_value
+    filesystem = path.getFileSystem.return_value
+    filesystem.exists.side_effect = [False, True]
+    filesystem.listStatus.return_value = [MagicMock()]
+    with pytest.raises(ValueError, match="nonempty without Hudi metadata"):
+        trino_table_options(spark, "s3a://silver/spans", "thrift://hive-metastore:9083")
+    spark.sparkContext._jvm.org.apache.hudi.common.table.HoodieTableMetaClient.builder.assert_not_called()
