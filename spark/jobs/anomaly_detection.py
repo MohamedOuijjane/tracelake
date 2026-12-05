@@ -25,7 +25,17 @@ from pyspark.ml.functions import vector_to_array
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
+from common.hudi import hive_sync_options, trino_table_options
 from common.spark_session import get_spark
+from jobs.gold_red_metrics import HUDI_OPTIONS as GOLD_HUDI_OPTIONS
+
+ANOMALIES_PATH = "s3a://gold/anomalies"
+HUDI_OPTIONS = {
+    **GOLD_HUDI_OPTIONS,
+    "hoodie.table.name": "anomalies",
+    "hoodie.datasource.write.recordkey.field": "service,minute,detector",
+    "hoodie.datasource.write.precombine.field": "score",
+}
 
 FEATURES = ["request_rate", "error_rate", "p50_ms", "p95_ms", "p99_ms"]
 SCORE_WINDOW_MINUTES = 15
@@ -121,6 +131,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--z-threshold", type=float, default=3.0)
     p.add_argument("--bootstrap", default=os.getenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092"))
     p.add_argument("--alerts-topic", default="alerts")
+    p.add_argument("--output", default=ANOMALIES_PATH)
+    p.add_argument("--hive-metastore-uri", help="Register the Gold table in Hive over Thrift")
     args = p.parse_args()
     if args.k < 2 or args.train_days < 1:
         p.error("--k must be at least 2 and --train-days must be positive")
@@ -191,12 +203,45 @@ def publish(alerts: DataFrame, bootstrap: str, topic: str) -> int:
     return count
 
 
+def write_gold_and_publish(
+    alerts: DataFrame,
+    bootstrap: str,
+    topic: str,
+    output: str,
+    hive_metastore_uri: str | None,
+) -> int:
+    """Upsert alerts into Gold before publishing the existing Kafka payload."""
+    alerts = alerts.persist()
+    try:
+        table_options = trino_table_options(alerts.sparkSession, output, hive_metastore_uri)
+        sync_options = hive_sync_options(hive_metastore_uri, "gold", "anomalies")
+        gold_rows(alerts).write.format("hudi").options(
+            **HUDI_OPTIONS, **table_options, **sync_options
+        ).mode("append").save(output)
+        return publish(alerts, bootstrap, topic)
+    finally:
+        alerts.unpersist()
+
+
+def gold_rows(alerts: DataFrame) -> DataFrame:
+    return alerts.select(
+        "service",
+        "minute",
+        "detector",
+        F.col("distance").alias("score"),
+        F.date_format("minute", "yyyy-MM-dd").alias("date"),
+    )
+
+
 def main() -> None:
     args = parse_args()
     spark = get_spark("anomaly_detection")
     red = spark.read.format("hudi").load(args.red)
     alerts = detect(red, args.model_path, args.train_days, args.k, args.threshold, args.z_threshold)
-    print(f"alerts published: {publish(alerts, args.bootstrap, args.alerts_topic)}")
+    count = write_gold_and_publish(
+        alerts, args.bootstrap, args.alerts_topic, args.output, args.hive_metastore_uri
+    )
+    print(f"alerts published: {count}")
     # TODO: tune threshold per cluster (for example p99.5 of training distances).
 
 

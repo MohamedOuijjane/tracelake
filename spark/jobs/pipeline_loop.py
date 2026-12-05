@@ -23,7 +23,14 @@ from datetime import datetime, timedelta, timezone
 from pyspark.sql import SparkSession
 
 from common.spark_session import get_spark
-from jobs import anomaly_detection, gold_red_metrics, root_cause, silver_service_calls, silver_spans
+from jobs import (
+    anomaly_detection,
+    gold_dependency_graph,
+    gold_red_metrics,
+    root_cause,
+    silver_service_calls,
+    silver_spans,
+)
 
 # Created with this mode, and set back to it at start, so other users cannot read or plant files.
 DATA_DIR_MODE = 0o700
@@ -106,10 +113,19 @@ def cycle(spark: SparkSession, args: argparse.Namespace) -> dict:
         alerts = anomaly_detection.detect(
             red, args.model_path, args.train_days, args.k, args.threshold, args.z_threshold, now
         )
-        return anomaly_detection.publish(alerts, args.bootstrap, args.alerts_topic)
+        return anomaly_detection.write_gold_and_publish(
+            alerts, args.bootstrap, args.alerts_topic, args.anomalies, args.hive_metastore_uri
+        )
 
     published = step("anomaly_detection", detect_and_publish)
     calls = spark.read.format("hudi").load(args.calls)
+    step(
+        "dependency_graph",
+        gold_dependency_graph.run,
+        calls.where(f"date >= '{since.date().isoformat()}'"),
+        args.dependency_graph,
+        args.hive_metastore_uri,
+    )
     result = step("root_cause", root_cause.run, calls, None, 1, 15, 3, 500.0, 0.2, now)
     return {
         **result,
@@ -134,6 +150,8 @@ def main() -> None:
     p.add_argument("--quarantine", default=silver_spans.QUARANTINE_PATH)
     p.add_argument("--calls", default="s3a://silver/service_calls")
     p.add_argument("--red", default="s3a://gold/red_metrics")
+    p.add_argument("--anomalies", default=anomaly_detection.ANOMALIES_PATH)
+    p.add_argument("--dependency-graph", default=gold_dependency_graph.OUTPUT_PATH)
     p.add_argument("--model-path", default="s3a://gold/models/red_kmeans")
     p.add_argument("--train-days", type=int, default=7)
     p.add_argument("--k", type=int, default=4)

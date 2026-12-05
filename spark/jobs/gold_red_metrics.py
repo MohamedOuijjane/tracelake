@@ -91,7 +91,7 @@ def run(
     red_metrics(spans).write.format("hudi").options(
         **HUDI_OPTIONS, **table_options, **sync_options
     ).mode("append").save(output)
-    # TODO: gold.slo and gold.dependency_graph jobs build on this output.
+    # TODO: gold.slo builds on this output.
 
 
 def main() -> None:

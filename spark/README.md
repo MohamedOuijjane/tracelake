@@ -8,9 +8,10 @@ PySpark jobs for the lakehouse. Spark 3.5.5, Scala 2.12, Hudi 1.0.2, Python 3.10
 | [silver_spans.py](jobs/silver_spans.py) | batch | Bronze | `s3a://silver/spans` (Hudi MoR), `s3a://silver/quarantine/spans` |
 | [silver_service_calls.py](jobs/silver_service_calls.py) | batch | Silver spans | `s3a://silver/service_calls` (Hudi MoR) |
 | [gold_red_metrics.py](jobs/gold_red_metrics.py) | batch | Silver spans | `s3a://gold/red_metrics` (Hudi CoW) |
-| [anomaly_detection.py](jobs/anomaly_detection.py) | batch, MLlib | Gold RED | Kafka `alerts` |
+| [gold_dependency_graph.py](jobs/gold_dependency_graph.py) | batch | Silver service calls | `s3a://gold/dependency_graph` (Hudi CoW) |
+| [anomaly_detection.py](jobs/anomaly_detection.py) | batch, MLlib | Gold RED | `s3a://gold/anomalies` (Hudi CoW), Kafka `alerts` |
 | [root_cause.py](jobs/root_cause.py) | batch | Silver service calls | Ranked candidates as JSON on stdout |
-| [pipeline_loop.py](jobs/pipeline_loop.py) | loop | Bronze | the five batch jobs above, every minute, in one session |
+| [pipeline_loop.py](jobs/pipeline_loop.py) | loop | Bronze | the six batch jobs above, every minute, in one session |
 | [check_stages.py](jobs/check_stages.py) | batch, read only | every layer, `alerts` | One JSON report of checks per stage |
 | [evaluate_incidents.py](jobs/evaluate_incidents.py) | plain Python | `incidents.csv`, `detections.jsonl` | Precision, recall, detection delay |
 | [hudi_maintenance.py](jobs/hudi_maintenance.py) | batch from Airflow | Silver spans | Hudi compaction and cleaning actions for Silver spans |
@@ -19,6 +20,12 @@ PySpark jobs for the lakehouse. Spark 3.5.5, Scala 2.12, Hudi 1.0.2, Python 3.10
 Bronze keeps each `otel.traces` message as is. Messages that are empty, not JSON, or have no `resourceSpans` array go to `otel.traces.dlq` instead (format in [kafka/README.md](../kafka/README.md#dead-letter-topic)).
 
 Silver, service calls and Gold take `--date yyyy-MM-dd` to rebuild one day, or `--since-minutes N` to reprocess only the last N minutes. The Hudi upserts keep one row per key, so runs can overlap.
+
+The pipeline loop writes one Gold anomaly per service, minute, and detector.
+It recomputes full-day dependency aggregates for the UTC dates covered by the
+catch-up window. For a standalone graph backfill, submit
+`gold_dependency_graph --date YYYY-MM-DD`. Both jobs use the pipeline's Hive
+Metastore URI for Trino registration.
 
 The anomaly job trains on the Gold minutes before its scoring window and scores the 15 minutes before the latest Gold minute (that minute may still be filling). An alert needs worse health: p95 latency or error rate above the service median by `--z-threshold` robust deviations (median absolute deviation) and by at least 100 ms or 5 points. Traffic volume alone raises no alert. It also fits one KMeans model per service (saved under `--model-path/<service>`), whose alerts are kept only for minutes that pass the same health check. Alerts carry `detector` (`zscore` or `kmeans`) and `detected_at`.
 
