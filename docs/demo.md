@@ -2,36 +2,38 @@
 
 A step by step demo of the whole platform, about 10 minutes, for one person on a laptop. Each step gives the command or URL, what to show on screen, and one sentence to say.
 
-Steps 1 to 4, 7 and 8 work on `develop` today (the detection part of step 7 with the Spark fixes merged). Steps 5, 6 and 9 depend on work still in progress: their commands are the ones that will be used, and they are listed under [To verify at integration](#to-verify-at-integration).
+Steps 1 to 8 work on `develop` (steps 5 and 6 since Silver and Gold are registered in the Hive Metastore). Step 9 has open points, listed under [To verify at integration](#to-verify-at-integration).
 
 ## Before you start
 
 | Item | Value |
 |---|---|
 | Machine | Linux or macOS laptop, 4 cores or more, Docker Engine 24+ with Compose v2.20+, GNU Make, `curl`, `python3` |
-| Docker memory | 12 GB given to Docker: the full profile with k6, the Bronze stream and the Spark chain (`pipeline_loop`) uses about 9 GB. 8 GB is enough for the stack alone (about 5 GB used once it is up), not with the Spark chain |
+| Docker memory | 12 GB given to Docker, with `make demo-lite` (no Kafka UI, no Airflow). See [Memory on demo day](#memory-on-demo-day) |
 | Disk | about 20 GB free (images about 15 GB, plus volumes) |
 | `.env` | `cp .env.example .env` once. Logins for Grafana, Airflow and MinIO are in it |
 | First start | several minutes to pull and build the images, plus about 5 minutes for the first Spark job to download its packages (860 MB, cached afterwards in the `spark-ivy` volume) |
 | Later starts | 2 to 3 minutes for `make up-full` |
 
-Do a full dry run the day before, so images are built and the Spark packages are cached. Then, 15 minutes before the demo:
+Do a full dry run the day before with `make up-full`, so images are built and the Spark packages are cached. Then, 15 minutes before the demo, run these three commands in this order, each one after the previous one has returned:
 
 ```
-make up-full
-K6_DURATION=60m make demo
+make demo-lite
 make bronze
-docker compose exec -d spark-master bash -c \
-  'bash /opt/tracelake/spark/submit.sh pipeline_loop > /tmp/pipeline_loop.log 2>&1'
+make loop
 ```
 
-`pipeline_loop` runs Silver, Gold, anomaly detection and root cause every minute (see [spark/README.md](../spark/README.md#run-order-on-the-local-cluster)); leave it 15 minutes so the detection has a baseline.
+- `make demo-lite` starts the full profile without Kafka UI and Airflow, waits until every service is healthy, then starts k6 for `K6_DURATION` (60 minutes by default, `K6_DURATION=90m make demo-lite` to change it).
+- `make bronze` starts the Bronze stream and returns only once it has a Spark executor. On a new `spark-ivy` volume this includes the package download (about 5 minutes). Do not start another Spark job before it returns: two jobs downloading at the same time corrupt the cache.
+- `make loop` starts `pipeline_loop`, which runs Silver, Gold, anomaly detection and root cause every minute (see [spark/README.md](../spark/README.md#run-order-on-the-local-cluster)). It refuses to start until Bronze has written its first file (about 30 seconds after `make bronze` with traffic), and refuses if a `pipeline_loop` already runs. Leave it 15 minutes so the detection has a baseline.
+
+To fill Silver and Gold with the last hour at once (after a restart, for example), run `make catchup` instead of waiting, before `make loop`: it runs one cycle over the last 60 minutes and refuses to run while `pipeline_loop` runs.
 
 Open these tabs in advance:
 
 | Tab | URL | Login |
 |---|---|---|
-| Kafka UI | http://localhost:8085 | none |
+| Kafka UI (not started by `make demo-lite`, see step 2) | http://localhost:8085 | none |
 | MinIO console | http://localhost:9001 | `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` from `.env` |
 | Trino UI | http://localhost:8082 | any user name, no password |
 | Grafana | http://localhost:3000 | `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` |
@@ -45,23 +47,23 @@ Ports used on the host: 3000, 4317, 4318, 7077, 8000, 8080, 8081, 8082, 8083, 80
 ### 1. The stack is up (1 min)
 
 ```
-make up-full
 make ps
 ```
 
-Show: every long-running container `healthy`; the three `*-init` jobs `Exited (0)`.
+Show: every long-running container `healthy`; the `*-init` jobs `Exited (0)`.
 
-Say: "One `make up-full` starts five instrumented services, Kafka, the lakehouse, Spark, Airflow, Trino and Grafana, and waits until every one of them is healthy."
+Say: "One command starts five instrumented services, Kafka, the lakehouse, Spark, Trino and Grafana, and waits until every one of them is healthy."
 
 ### 2. Traffic and live spans (1.5 min)
 
+k6 already runs, started by `make demo-lite`. Kafka UI is not part of `make demo-lite`; start it for steps 2 and 3 only, and stop it after step 3:
+
 ```
-K6_DURATION=15m make demo
+docker compose --profile full up -d --no-deps kafka-ui
+docker compose stop kafka-ui
 ```
 
-`K6_DURATION` overrides the 2 minute default from `.env`, so traffic lasts the whole demo. `make demo` only starts k6 and never recreates the running containers, so the Bronze job started before the demo keeps running.
-
-If a k6 container is left from an earlier run, it keeps its old duration. Until #70 is merged (it recreates k6 on every `make demo`), remove it first: `docker compose rm -sf k6`.
+If k6 has stopped, `make demo-lite` again recreates it with `K6_DURATION` (60 minutes by default) and leaves the other containers and the Spark jobs running.
 
 Show: Kafka UI, http://localhost:8085, cluster `tracelake`, Topics, `otel.traces`, Messages. Turn on live mode: new OTLP JSON messages keep arriving. Point at `service.name` in a message and at the 6 partitions.
 
@@ -93,14 +95,7 @@ If the folder is empty, check that the Bronze job runs: `docker compose exec spa
 
 ### 5. Silver and Gold in Trino (1.5 min)
 
-Build Silver and Gold for today (run before the demo if it takes too long live):
-
-```
-docker compose exec spark-master bash /opt/tracelake/spark/submit.sh silver_spans --date $(date -u +%F)
-docker compose exec spark-master bash /opt/tracelake/spark/submit.sh gold_red_metrics --date $(date -u +%F)
-```
-
-Then in the Trino UI or the CLI:
+`pipeline_loop` (`make loop`) builds Silver and Gold every minute. Do not run `silver_spans` or `gold_red_metrics` by hand during the demo: with Bronze and the loop running, both worker cores are taken and the job waits for a core. In the Trino UI or the CLI:
 
 ```
 docker compose exec trino trino --execute "SELECT count(*) AS spans FROM hudi.silver.spans"
@@ -135,7 +130,7 @@ Then the detection result, 3 to 4.5 minutes after `make chaos` (the loop runs 2 
 docker compose exec spark-master tail -n 1 /tmp/pipeline_loop.log
 ```
 
-Show: in Kafka UI, topic `alerts`, the new alerts for orders and gateway; in the last loop line, `"root_cause": "payments"`, with orders ranked after it.
+Show: in the last loop line, `"root_cause": "payments"`, with orders ranked after it, and the alerts for orders and gateway (also in Kafka UI, topic `alerts`, if it runs).
 
 Say: "We slowed payments down on purpose; the platform sees orders and gateway get slower too, but names payments as the cause."
 
@@ -158,6 +153,13 @@ Say: "Every fault we inject is written down with its exact start and end, which 
 
 ### 9. Airflow (1 min)
 
+Airflow is not part of `make demo-lite`. Start it about 2 minutes before this step, and stop it after:
+
+```
+make airflow-on
+make airflow-off
+```
+
 Show: Airflow, http://localhost:8081, DAGs `daily_performance_report`, `data_quality`, `hudi_maintenance`, `model_retrain`. Unpause and trigger the two that query the lakehouse:
 
 ```
@@ -178,8 +180,35 @@ Say: "Airflow runs the checks and the daily report on a schedule, so nobody has 
 | A port is taken (`bind: address already in use`) | Find the program with `ss -ltnp \| grep :<port>` (macOS: `lsof -i :<port>`) and stop it. The ports are listed in [Before you start](#before-you-start) |
 | Docker Hub limit (`429 Too Many Requests` on pull) | `docker login`, then retry. Before the demo day, pull everything once with `docker compose --profile demo pull` so nothing is pulled live |
 | A container is not healthy | `make ps` to find it, `make logs s=<service>` to read why, then `make up-full` again. A Java service (orders, gateway, Trino) may need up to 1 minute after start |
-| Spark jars downloading (Bronze writes nothing for minutes) | Normal on the first Spark job after a new `spark-ivy` volume: about 5 minutes. Run `make bronze` once before the demo and do not run `make clean` (it removes the cache). Follow with `docker compose exec spark-master tail -f /tmp/bronze_ingest.log` |
-| k6 not running (no new messages in Kafka UI) | `docker compose ps -a k6`. It stops after `K6_DURATION` (2 minutes by default): run `docker compose rm -sf k6` then `K6_DURATION=15m make demo` again. `docker compose logs k6` shows its errors |
+| `make bronze` waits for minutes | Normal on the first Spark job after a new `spark-ivy` volume: the packages download takes about 5 minutes, and `make bronze` returns when it is done. Run it once before the demo and do not run `make clean` (it removes the cache). Follow with `docker compose exec spark-master tail -f /tmp/bronze_ingest.log` |
+| `unresolved dependency` in a Spark log | Two Spark jobs downloaded into an empty `spark-ivy` volume at the same time. Stop the jobs, `docker compose down`, `docker volume rm <project>_spark-ivy`, then `make demo-lite`, `make bronze`, `make loop` again, in that order |
+| `make loop` says Bronze has no file yet | Bronze writes every 30 seconds once there is traffic. Check that k6 runs (next line) and retry |
+| k6 not running (no new messages in Bronze) | `docker compose ps -a k6`. It stops after `K6_DURATION` (60 minutes by default with `make demo-lite` and `make demo`): run `make demo-lite` again. `docker compose logs k6` shows its errors |
+| Docker Desktop stops or a container is killed for lack of memory | See [Memory on demo day](#memory-on-demo-day): close the other applications, stop Kafka UI and Airflow |
+
+## Memory on demo day
+
+Peaks measured with `docker stats` on a fresh install, with k6, the Bronze stream, `pipeline_loop`, Grafana and Airflow running and an F1 fault injected:
+
+| Container | Peak | Limit |
+|---|---|---|
+| spark-master (Bronze and `pipeline_loop` drivers) | 3.0 GiB | 3.5 GiB |
+| spark-worker | 2.1 GiB | 2.5 GiB |
+| trino | 1.3 GiB | 2 GiB |
+| airflow-webserver | 785 MiB | 1.5 GiB |
+| kafka | 588 MiB | 1.5 GiB |
+| airflow-scheduler | 565 MiB | 2 GiB |
+| hive-metastore | 538 MiB | 1.25 GiB |
+| minio | 423 MiB | 1 GiB |
+| orders, gateway | about 400 MiB each | 768 MiB |
+| all the others | 20 to 220 MiB each | |
+| **Total** | **11.2 GiB** | on 12 GB of Docker memory |
+
+On a laptop with 16 GB, the host had only 820 MB left at the peak, and Docker Desktop was killed twice for lack of memory during earlier runs. So, on demo day:
+
+- Start with `make demo-lite`: no Kafka UI (about 250 MB) and no Airflow (webserver, scheduler and their Postgres, about 1.4 GB). Start Kafka UI only for steps 2 and 3, and Airflow only for step 9 (`make airflow-on`, then `make airflow-off`).
+- Close the browser except one window with the demo tabs, and every other application.
+- Never run `make catchup` or `lakehouse_verify` while `pipeline_loop` runs. Both need the worker core the loop holds, so they wait (`lakehouse_verify` waited 17 minutes in a test), and their driver runs in spark-master beside the loop, which reached 3.0 of its 3.5 GiB. `make catchup` refuses to start while the loop runs; for `lakehouse_verify`, stop the loop first.
 
 ## Backup
 
@@ -195,7 +224,4 @@ Use a terminal font of 16 pt or more, close notifications, and record the steps 
 
 These parts depend on work still in progress and could not be run end to end on `develop` yet. Check each one at the integration run and update this file.
 
-- Step 5: Trino sees no `silver` or `gold` schema today. Silver is written to MinIO, but the tables are not registered in the Hive Metastore (Hudi hive sync is off). The Bronze stream also holds both Spark worker cores, so the batch jobs wait until it is stopped.
-- Step 6: the three panels read `hudi.gold.red_metrics`, so they stay empty until step 5 works.
-- Step 7, detection: works with `pipeline_loop` once the Spark fixes are merged (measured: F1 reported with root cause `payments` 3 to 4.5 minutes after it starts). Needs 12 GB of Docker memory with the full profile.
-- Step 9: all DAGs are paused by default, `data_quality` and `daily_performance_report` query the Silver and Gold tables of step 5, and the Gold refresh task in `daily_performance_report` is still a TODO.
+- Step 9: all DAGs are paused by default, `data_quality` and `daily_performance_report` query the Silver and Gold tables of step 5, and the Gold refresh task in `daily_performance_report` is still a TODO. `data_quality` turns green, but only `silver_keys_unique` runs a query; its other checks are placeholders.
