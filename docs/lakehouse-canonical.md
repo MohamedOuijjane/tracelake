@@ -11,6 +11,10 @@ A different Compose project name alone does not isolate the default service DNS
 aliases or published ports. Test fresh metadata with a separate database and the
 one-shot initializer, not a second long-running Hive/Trino deployment.
 
+For a fresh catalog with existing canonical Hudi data, use the
+[metadata-only registration workflow](lakehouse-registration.md). It avoids
+replaying writers or initializing/backfilling existing outputs.
+
 ## Bash-first startup
 
 From a clean checkout with Docker Compose v2, Bash and Make available:
@@ -241,8 +245,8 @@ For safe recovery:
    and investigate; do not reset or edit VERSION to bypass validation.
 4. Resume normal `make up-full`, or the equivalent root Compose startup with
    `--env-file` pointing at the existing valid file. An empty fresh metastore needs
-   the supported writers/Hive Sync to register existing Hudi tables before SQL
-   table queries; do not overwrite or downgrade their stored data.
+   the metadata-only registration workflow linked above before querying existing
+   Hudi tables; do not overwrite or downgrade their stored data.
 
 An isolated fresh database in the canonical Hive3 PostgreSQL is used for the
 regression; no second metastore/Trino service is needed. The three real Compose
