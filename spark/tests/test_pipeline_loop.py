@@ -18,6 +18,8 @@ def _args(**overrides):
         "quarantine": "s3a://silver/quarantine/spans",
         "calls": "s3a://silver/service_calls",
         "red": "s3a://gold/red_metrics",
+        "anomalies": pipeline_loop.anomaly_detection.ANOMALIES_PATH,
+        "dependency_graph": pipeline_loop.gold_dependency_graph.OUTPUT_PATH,
         "model_path": "s3a://gold/models/red_kmeans",
         "train_days": 7,
         "k": 4,
@@ -37,12 +39,17 @@ def test_cycle_passes_the_metastore_uri_to_every_table_writer():
         mock.patch.object(pipeline_loop.silver_service_calls, "run") as calls,
         mock.patch.object(pipeline_loop.gold_red_metrics, "run") as gold,
         mock.patch.object(pipeline_loop.anomaly_detection, "detect"),
-        mock.patch.object(pipeline_loop.anomaly_detection, "publish", return_value=0),
+        mock.patch.object(
+            pipeline_loop.anomaly_detection, "write_gold_and_publish", return_value=0
+        ) as anomalies,
+        mock.patch.object(pipeline_loop.gold_dependency_graph, "run") as graph,
         mock.patch.object(pipeline_loop.root_cause, "run", return_value={"root_cause": None}),
     ):
         result = pipeline_loop.cycle(mock.MagicMock(), _args())
-    for job in (spans, calls, gold):
+    for job in (spans, calls, gold, anomalies, graph):
         assert job.call_args.args[-1] == URI
+    assert anomalies.call_args.args[-2] == _args().anomalies
+    assert graph.call_args.args[-2] == _args().dependency_graph
     assert result["alerts_published"] == 0
 
 

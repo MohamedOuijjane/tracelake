@@ -17,7 +17,7 @@ shift
 # Canonical writers register compatible new tables by default. argparse accepts
 # an explicit job argument after this default, so controlled tests can select a catalog.
 case "$JOB" in
-  pipeline_loop|silver_spans|silver_service_calls|gold_red_metrics)
+  pipeline_loop|silver_spans|silver_service_calls|gold_red_metrics|gold_dependency_graph|anomaly_detection)
     set -- --hive-metastore-uri "${HIVE_METASTORE_URI:-thrift://hive-metastore:9083}" "$@"
     ;;
 esac
