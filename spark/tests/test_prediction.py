@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 
 from jobs.predict_red_metrics import (
+    backtest,
     build_pipeline,
     latest_features,
     predict_next,
@@ -26,3 +27,18 @@ def test_next_minute_prediction_uses_lagged_history(spark):
     assert result[0].metric == "p95_ms"
     assert result[0].predicted_value > 29.0
     assert result[0].training_samples == 27
+
+
+def test_backtest_reports_regression_metrics(spark):
+    start = datetime(2026, 12, 1, 12, 0)
+    rows = [("orders", start + timedelta(minutes=index), float(index + 1)) for index in range(30)]
+    red = spark.createDataFrame(rows, ["service", "minute", "p95_ms"])
+
+    metrics = backtest(red, ["p95_ms"], lags=3, min_samples=20, test_minutes=5).collect()
+
+    assert len(metrics) == 1
+    assert metrics[0].test_samples == 5
+    assert metrics[0].mae >= 0
+    assert metrics[0].rmse >= metrics[0].mae
+    assert metrics[0].r2 > 0.9
+    assert metrics[0].mape < 0.1

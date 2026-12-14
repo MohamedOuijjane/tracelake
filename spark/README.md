@@ -35,6 +35,11 @@ using the previous five Gold minutes as lag features. It writes a one-minute-ahe
 the models to Gold. Use `--targets request_rate,error_rate,p95_ms` to forecast selected metrics,
 or run the default to forecast all RED metrics.
 
+Each run also performs a chronological backtest on the latest five available training rows per
+service and metric. It prints MAE, RMSE, R2 and MAPE. MAE and RMSE use the metric's units, while
+MAPE is a relative error. A random split is avoided because it would leak future observations
+into the training set.
+
 The root-cause job compares the latest complete minute of call data with the 15 minutes before it. It looks for increases in caller p95 latency, caller-to-server latency overhead, or callee error rate. Candidates farther downstream take priority over affected callers. Pass `--end` with a timezone-aware timestamp to replay a window.
 
 [common/spark_session.py](common/spark_session.py) builds every session with the Hudi, Kafka and S3A settings. Change versions there and in [submit.sh](submit.sh) together.
