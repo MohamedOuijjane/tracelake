@@ -63,7 +63,7 @@ docker compose stop trino airflow-webserver airflow-scheduler hive-metastore hiv
 ### Known issues
 
 - The `pipeline_loop` memory keeps growing, by 12 to 20 MB a minute with `MALLOC_ARENA_MAX=2` (the `spark-master` container went from 1.6 to 2.2 GB in 45 minutes). At a given time the loop driver's heap (up to 768m), metaspace (about 220 MB) and thread stacks account for most of it; what keeps growing has not been found. The 3584m limit of `spark-master` was enough for an hour of loop beside Bronze (no OOM kill); for longer runs, restart the loop.
-- Nothing compacts the Silver MoR tables yet (the `hudi_maintenance` DAG is a placeholder), so each upsert adds log files and Silver gets slower: the Silver step of a cycle went from 22 to 35 seconds in 40 minutes, and after a day of runs `silver/spans` held 102 log files for 14 base files.
+- Silver upserts add log files between compactions. The Silver step of a cycle went from 22 to 35 seconds in 40 minutes, and after a day of runs `silver/spans` held 102 log files for 14 base files. Run the [`hudi_maintenance` DAG](../airflow/README.md) while the Silver writer and live loop are idle.
 
 ## Run order on the local cluster
 

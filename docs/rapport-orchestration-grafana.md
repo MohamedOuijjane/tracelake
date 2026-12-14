@@ -8,8 +8,8 @@ Airflow fixe l'ordre des opérations et rend visible l'état de chaque exécutio
 
 | DAG | Fonction | Résultat à montrer |
 |---|---|---|
-| `data_quality` | Vérifie l'unicité du couple `(trace_id, span_id)` dans Silver. | La tâche `silver_keys_unique` réussit sur des données sans doublon. |
-| `daily_performance_report` | Résume les métriques RED de la date traitée par service. | Un CSV daté avec des lignes par service dans `gold/reports`. |
+| `data_quality` | Vérifie la fraîcheur et le volume de Bronze, les doublons, les champs obligatoires et les fichiers à compacter de Silver, la couverture RED et le retard Kafka. | Un bilan des sept contrôles dans `gold/quality` et un événement Kafka dans `alerts` en cas d'échec d'un contrôle. |
+| `daily_performance_report` | Résume les métriques RED et mesure la disponibilité par rapport à l'objectif de 99 % sur 24 heures et 30 jours. | Un CSV daté avec des lignes par service dans `gold/reports`. |
 | `hudi_maintenance` | Compacte les spans Silver à 02 h UTC puis nettoie les anciennes versions selon la politique Hudi de rétention de 24 commits. | Une compaction terminée dans l'historique Hudi et la tâche de nettoyage au statut **Success**. |
 | `model_retrain` | Lance chaque lundi à 03 h UTC un réentraînement KMeans avec l'historique RED des sept jours précédents. | Une version datée du modèle par service entraîné, dans `gold/models/red_kmeans_versions`. |
 
@@ -21,13 +21,13 @@ Le contrôle d'unicité repose sur le couple `(trace_id, span_id)`. Le premier i
 
 Prenons une commande pour laquelle `orders` appelle `payments`. Le graphe des appels représente cette relation par une flèche. Le p95 d'`orders` permet de constater l'effet du délai sur le traitement des commandes. La durée du lien `orders → payments` aide à localiser le ralentissement entre les services. [Guide de démo](demo.md)
 
-La règle d'alerte interroge Trino et compte, pour chaque service, les minutes signalées parmi les deux dernières minutes UTC terminées. Une détection sur les deux minutes déclenche un message qui nomme le service. À mesure que ces minutes sortent de la fenêtre, la condition cesse d'être satisfaite si le détecteur ne signale plus d'anomalies. La règle est provisionnée en pause pour permettre son activation lors de la validation collective. [Ticket de l'alerte](https://github.com/MohamedOuijjane/tracelake/issues/41)
+La règle est active au démarrage. Chaque minute, Grafana interroge Trino sur les deux minutes précédant la dernière minute RED publiée par Spark, qui peut être incomplète. Pour qu'un service passe en alerte, les deux minutes doivent être anormales. Plusieurs détecteurs signalant la même minute ne comptent qu'une fois. Au-delà de dix minutes sans nouvelle métrique RED, la règle indique une absence de données. [Ticket de l'alerte](https://github.com/MohamedOuijjane/tracelake/issues/41)
 
 ## Protocole de validation
 
-1. Vérifier dans Trino que les tables Silver et Gold utilisées par les DAG et Grafana contiennent les données de la démonstration. Confirmer les colonnes publiées pour `dependency_graph`, `anomalies` et `slo`.
-2. Vérifier les quatre résultats Airflow du tableau ci-dessus. Pour les DAG Spark, utiliser un créneau où le worker peut prendre un job batch et où l'écriture Silver est à l'arrêt pour la maintenance.
+1. Vérifier dans Trino que les tables `silver.spans`, `gold.red_metrics`, `gold.dependency_graph` et `gold.anomalies` sont accessibles. Les indicateurs de disponibilité sont calculés à partir de RED.
+2. Pendant la simulation, lancer `make demo-checks` et vérifier les deux rapports dans MinIO. Réserver la maintenance et le réentraînement à un créneau distinct, lorsque la boucle Spark est arrêtée.
 3. Ouvrir les trois tableaux Grafana et comparer leurs valeurs aux résultats Trino sur la même période.
-4. Activer la règle quand ses sources sont prêtes. Relever l'heure d'injection du ralentissement, l'heure de déclenchement de l'alerte et le service qu'elle désigne. Le critère de la démonstration est une alerte qui nomme `payments` en moins de trois minutes, avec un ralentissement visible dans Grafana. Vérifier ensuite la résolution de l'alerte après le rétablissement du service. [Démo de bout en bout](https://github.com/MohamedOuijjane/tracelake/issues/46)
+4. Relever l'heure d'injection et de déclenchement de l'alerte. Distinguer le service qui subit le ralentissement (`orders` ou `gateway`) de la cause identifiée par Spark (`payments` pour F1). Comparer le délai observé à l'objectif de trois minutes. Vérifier le retour à la normale après `make heal`. [Démo de bout en bout](https://github.com/MohamedOuijjane/tracelake/issues/46)
 
 Les résultats de cette validation seront reportés après la séance d'équipe, à partir des exécutions des DAG, des valeurs affichées dans Grafana et des heures relevées pendant le scénario.

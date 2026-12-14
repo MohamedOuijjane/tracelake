@@ -7,13 +7,16 @@ DEMO := $(COMPOSE) --profile demo
 ALL  := $(COMPOSE) --profile core --profile full --profile demo
 
 .DEFAULT_GOAL := help
-.PHONY: help env up up-full demo demo-lite airflow-on airflow-off down clean topics logs ps test test-spark test-dags lint seed bronze loop catchup order dlq-peek bad-message chaos heal chaos-status control day
+.PHONY: help env vm-env up up-full demo demo-lite demo-checks airflow-on airflow-off down clean topics logs ps test test-spark test-dags lint seed bronze loop catchup order dlq-peek bad-message chaos heal chaos-status control day
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "} {printf "  %-12s %s\n", $$1, $$2}'
 
 env:
 	@test -f .env || (cp .env.example .env && echo "created .env from .env.example")
+
+vm-env: ## Generate private credentials on a fresh Linux VM, preserving any existing .env
+	@python3 scripts/vm_env.py
 
 # Start in two steps. The first "up" starts everything, including the one-shot init jobs
 # (kafka-init, minio-init, airflow-init), which exit when done. The second waits until every
@@ -75,6 +78,19 @@ airflow-on: env ## Start Airflow (webserver, scheduler, Postgres) on a running s
 
 airflow-off: ## Stop Airflow again to free its memory
 	$(FULL) stop $(AIRFLOW_SERVICES)
+
+demo-checks: ## Enable and trigger Airflow quality and daily reports after live Gold data arrives
+	@set -e; \
+	if ! $(GUARD) running pipeline_loop; then echo "Start make loop first."; exit 1; fi; \
+	ready=$$($(FULL) exec -T trino trino --output-format TSV --execute \
+	  "SELECT IF(MAX(minute) >= localtimestamp - INTERVAL '5' MINUTE \
+	     AND MIN(minute) < localtimestamp - INTERVAL '6' MINUTE, 1, 0) \
+	   FROM hudi.gold.red_metrics WHERE minute >= localtimestamp - INTERVAL '1' HOUR"); \
+	if [ "$$ready" != 1 ]; then echo "Wait for six minutes of traffic and a fresh Gold update."; exit 1; fi; \
+	for dag in data_quality daily_performance_report; do \
+	  $(FULL) exec -T airflow-scheduler airflow dags unpause "$$dag"; \
+	  $(FULL) exec -T airflow-scheduler airflow dags trigger "$$dag"; \
+	done
 
 down: ## Stop all containers, keep volumes
 	$(ALL) down
