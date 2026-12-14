@@ -6,6 +6,8 @@ L'objectif de la répétition est de passer une commande, de voir les métriques
 
 Pour cette répétition, je recommande Ubuntu Server 24.04 LTS x86-64, 4 vCPU, 32 Gio de RAM et un disque persistant de 128 Gio. Cette configuration laisse de la marge pour les images et les données. Tous les services dépendent de cette VM, qui reste un point unique de défaillance.
 
+Dans le [portail Azure](https://portal.azure.com/), ouvrir **Machines virtuelles → Créer → Machine virtuelle Azure**. Choisir un groupe de ressources dédié à la démonstration. La taille [Standard_E4as_v5](https://learn.microsoft.com/fr-fr/azure/virtual-machines/sizes/memory-optimized/easv5-series) correspond aux ressources proposées. Avant de valider, vérifier le crédit disponible, le prix de la taille dans la région, le coût du disque et celui de l'adresse IP. Prévoir un [arrêt automatique](https://learn.microsoft.com/fr-fr/azure/virtual-machines/auto-shutdown-vm) après la répétition et vérifier le fuseau horaire. Choisir une clé SSH pour l'authentification et conserver le fichier `.pem` sur le PC.
+
 Dans le [groupe de sécurité réseau Azure](https://learn.microsoft.com/fr-fr/azure/virtual-network/network-security-groups-overview), autoriser uniquement SSH sur le port TCP 22 depuis ton adresse IP publique pour les connexions entrantes depuis Internet. Garder les ports des applications privés. Les téléchargements sortants doivent fonctionner.
 
 Sur Windows, placer l'archive dans Téléchargements et adapter les trois variables PowerShell. Garder la clé privée sur le PC. La première commande [SCP](https://learn.microsoft.com/en-us/azure/virtual-machines/copy-files-to-vm-using-scp) copie l'archive. La commande [SSH](https://man.openbsd.org/ssh.1) ouvre un terminal sur la VM et redirige les interfaces vers ton PC.
@@ -116,6 +118,27 @@ sudo docker compose --profile full logs --tail=40 grafana airflow-scheduler
 3. Attendre que Spark publie deux minutes consécutives anormales pour un même service, puis laisser Grafana évaluer la règle. Cela peut prendre plusieurs minutes. Comparer le service affecté à la cause indiquée par `root_cause` dans le journal de la boucle. L'alerte est visible dans Grafana. Aucun envoi externe n'est configuré.
 4. Exécuter `sudo make heal` même si l'alerte n'est pas apparue. Attendre que les données normales remplacent les minutes anormales puis vérifier **Normal**. **No Data** ne confirme pas la résolution.
 
-## 6. Terminer la séance
+## 6. Montrer la prédiction de latence si elle fait partie de la soutenance
+
+La prédiction est un traitement Spark distinct de la détection des anomalies. La boucle utilise déjà un cœur du worker et Bronze utilise l'autre. La commande ci-dessous exécute donc la prédiction dans un conteneur temporaire sur la même VM, avec Spark en mode local sur un seul cœur. Attendre la fin de l'incident et laisser le trafic tourner.
+
+Vérifier que le service à montrer possède au moins 30 minutes RED avec un p95. Le modèle utilise cinq observations précédentes, au moins vingt exemples d'entraînement et cinq exemples pour mesurer ses erreurs.
+
+```bash
+sudo docker compose --profile full exec -T trino trino --execute "SELECT service, count(DISTINCT minute) AS minutes FROM hudi.gold.red_metrics WHERE p95_ms IS NOT NULL GROUP BY service"
+```
+
+Pour limiter la durée de la démo, lancer la prédiction du p95 seul. Attendre `predictions written` et vérifier le tableau des erreurs affiché dans le terminal. Lire les prévisions dans Trino.
+
+```bash
+sudo docker compose --profile full run --rm --no-deps -T \
+  -e 'SPARK_MASTER_URL=local[1]' -e SPARK_LOCAL_IP=127.0.0.1 -e SPARK_DRIVER_MEMORY=1g \
+  spark-master bash /opt/tracelake/spark/submit.sh predict_red_metrics --targets p95_ms
+sudo docker compose --profile full exec -T trino trino --execute "SELECT service, forecast_minute, predicted_value, training_samples FROM hudi.gold.red_predictions WHERE metric = 'p95_ms' ORDER BY forecast_minute DESC LIMIT 10"
+```
+
+La prévision concerne la minute qui suit la dernière observation Gold. Le graphique RED de Grafana montre les valeurs réellement observées.
+
+## 7. Terminer la séance
 
 Pour arrêter les conteneurs en conservant les volumes, utiliser `sudo make down`. Éviter `make clean`, qui supprime les volumes. Dans Azure, arrêter la VM et vérifier l'état **Arrêtée (désallouée)**. Le calcul cesse alors d'être facturé. Le disque et certaines ressources réseau peuvent encore générer des frais. [États et facturation Azure](https://learn.microsoft.com/fr-fr/azure/virtual-machines/states-billing)
