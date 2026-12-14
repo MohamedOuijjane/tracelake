@@ -10,6 +10,7 @@ PySpark jobs for the lakehouse. Spark 3.5.5, Scala 2.12, Hudi 1.0.2, Python 3.10
 | [gold_red_metrics.py](jobs/gold_red_metrics.py) | batch | Silver spans | `s3a://gold/red_metrics` (Hudi CoW) |
 | [gold_dependency_graph.py](jobs/gold_dependency_graph.py) | batch | Silver service calls | `s3a://gold/dependency_graph` (Hudi CoW) |
 | [anomaly_detection.py](jobs/anomaly_detection.py) | batch, MLlib | Gold RED | `s3a://gold/anomalies` (Hudi CoW), Kafka `alerts` |
+| [predict_red_metrics.py](jobs/predict_red_metrics.py) | batch, MLlib | Gold RED | `s3a://gold/red_predictions` (Hudi CoW) |
 | [root_cause.py](jobs/root_cause.py) | batch | Silver service calls | Ranked candidates as JSON on stdout |
 | [pipeline_loop.py](jobs/pipeline_loop.py) | loop | Bronze | the six batch jobs above, every minute, in one session |
 | [check_stages.py](jobs/check_stages.py) | batch, read only | every layer, `alerts` | One JSON report of checks per stage |
@@ -28,6 +29,16 @@ catch-up window. For a standalone graph backfill, submit
 Metastore URI for Trino registration.
 
 The anomaly job trains on the Gold minutes before its scoring window and scores the 15 minutes before the latest Gold minute (that minute may still be filling). An alert needs worse health: p95 latency or error rate above the service median by `--z-threshold` robust deviations (median absolute deviation) and by at least 100 ms or 5 points. Traffic volume alone raises no alert. It also fits one KMeans model per service (saved under `--model-path/<service>`), whose alerts are kept only for minutes that pass the same health check. Alerts carry `detector` (`zscore` or `kmeans`) and `detected_at`.
+
+The prediction job trains one regularized linear-regression model per service and RED metric
+using the previous five Gold minutes as lag features. It writes a one-minute-ahead forecast and
+the models to Gold. Use `--targets request_rate,error_rate,p95_ms` to forecast selected metrics,
+or run the default to forecast all RED metrics.
+
+Each run also performs a chronological backtest on the latest five available training rows per
+service and metric. It prints MAE, RMSE, R2 and MAPE. MAE and RMSE use the metric's units, while
+MAPE is a relative error. A random split is avoided because it would leak future observations
+into the training set.
 
 The root-cause job compares the latest complete minute of call data with the 15 minutes before it. It looks for increases in caller p95 latency, caller-to-server latency overhead, or callee error rate. Candidates farther downstream take priority over affected callers. Pass `--end` with a timezone-aware timestamp to replay a window.
 
@@ -76,6 +87,7 @@ docker compose exec spark-master bash /opt/tracelake/spark/submit.sh silver_span
 docker compose exec spark-master bash /opt/tracelake/spark/submit.sh silver_service_calls --since-minutes 10
 docker compose exec spark-master bash /opt/tracelake/spark/submit.sh gold_red_metrics --since-minutes 10
 docker compose exec spark-master bash /opt/tracelake/spark/submit.sh anomaly_detection
+docker compose exec spark-master bash /opt/tracelake/spark/submit.sh predict_red_metrics
 docker compose exec spark-master bash /opt/tracelake/spark/submit.sh root_cause
 ```
 
