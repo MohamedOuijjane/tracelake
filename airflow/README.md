@@ -27,6 +27,8 @@ Check results go to `gold/quality/<run_id>.json`. A failed check also sends a `d
 
 The Silver SQL checks and the expected minutes for Gold use [Trino's read-optimized view](../docs/lakehouse-canonical.md). Updates still in Hudi log files become visible after compaction. The log count is an estimate based on file names.
 
+On the single Compose host, Spark and the scheduler share the read-only `spark-loop-lock` volume. `submit.sh` holds an exclusive directory lock during the live loop and takes a shared lock for conflicting batch submissions. Airflow checks the same lock locally. Exit code 75 indicates a conflicting submission. The OS releases the lock on exit. Use the provided launcher for this coordination.
+
 The scheduled report covers the previous UTC day and skips days without server traffic. A manual run covers today up to the last complete minute by default. Use the run configuration `{"report_date":"2026-12-15"}` to select a date. During live traffic, the report reads Gold maintained by the loop. When the loop is idle it first submits `gold_red_metrics` for the selected day. The file `gold/reports/YYYY-MM-DD.csv` includes the maximum minute p95 and request-weighted availability, burn rate and remaining error budget over 24 hours and 30 days. The target is 99% as in [Reliability](../grafana/README.md). Windows reflect the data available since collection began.
 
 UI: http://localhost:8081, login from `.env`.

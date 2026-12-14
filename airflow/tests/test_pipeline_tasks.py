@@ -72,15 +72,20 @@ def test_manual_report_uses_today_and_avoids_concurrent_spark(monkeypatch):
     submit.assert_not_called()
 
 
-def test_no_maintenance_while_live_loop_is_registered(monkeypatch):
-    master = SimpleNamespace(host="spark://spark-master")
-    monkeypatch.setattr(_common.BaseHook, "get_connection", lambda name: master)
-    response = BytesIO(b'{"activeapps":[{"name":"bronze_ingest"},{"name":"pipeline_loop"}]}')
-    fetch = Mock(return_value=response)
-    monkeypatch.setattr(_common, "urlopen", fetch)
-    with pytest.raises(AirflowException, match="outside the live pipeline"):
-        _common.run_spark_job("hudi_maintenance", ["compact"])
-    fetch.assert_called_once_with("http://spark-master:8080/json/", timeout=10)
+def test_no_maintenance_while_live_loop_holds_lock(monkeypatch, tmp_path):
+    import os
+
+    fcntl = pytest.importorskip("fcntl")
+    monkeypatch.setenv("TRACELAKE_LOOP_LOCK", str(tmp_path))
+    lock = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert _common.pipeline_running()
+        with pytest.raises(AirflowException, match="outside the live pipeline"):
+            _common.run_spark_job("hudi_maintenance", ["compact"])
+    finally:
+        os.close(lock)
+    assert not _common.pipeline_running()
 
 
 def test_scheduled_report_skips_empty_day(monkeypatch):

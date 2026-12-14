@@ -46,12 +46,17 @@ def minio_client():
 
 
 def pipeline_running() -> bool:
-    """The live loop owns the second worker core and the Gold writer."""
-    master = BaseHook.get_connection("tracelake_spark")
-    host = master.host.removeprefix("spark://")
-    with urlopen(f"http://{host}:8080/json/", timeout=10) as response:
-        apps = json.load(response)["activeapps"]
-    return any(app["name"] == "pipeline_loop" for app in apps)
+    """Check the exclusive lock held by the live Spark loop on this Compose host."""
+    import fcntl
+
+    directory = os.open(os.environ["TRACELAKE_LOOP_LOCK"], os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(directory)
+    return False
 
 
 def query_trino(sql: str) -> list[list[object]]:
