@@ -21,6 +21,9 @@ FAULT_WATCH_EVERY=30
 # about 25 minutes of Gold rows before it gets a forecast.
 PREDICT_MIN_ROWS="${PREDICT_MIN_ROWS:-25}"
 GOLD_WAIT_TIMEOUT="${GOLD_WAIT_TIMEOUT:-2700}"    # option 12: wait for PREDICT_MIN_ROWS
+# Option 9 stops k6 before starting Airflow when the host has less memory available (MB).
+AIRFLOW_MIN_AVAILABLE_MB="${AIRFLOW_MIN_AVAILABLE_MB:-1536}"
+AIRFLOW_SERVICES=(airflow-postgres airflow-scheduler airflow-webserver)
 LOOP_LOG=/tmp/pipeline_loop.log
 INCIDENTS=loadgen/chaos/incidents.csv
 DC=(docker compose --profile demo)
@@ -56,6 +59,11 @@ confirm() {
 
 now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# Memory the host can still give, in MB (the "available" column of free).
+host_available_mb() {
+  free -m | awk '/^Mem:/ {print $7}'
+}
+
 # ------------------------------------------------------------------ helpers
 project_name() {
   "${DC[@]}" config 2>/dev/null | sed -n 's/^name: *//p' | head -n 1
@@ -63,6 +71,16 @@ project_name() {
 
 service_running() {
   "${DC[@]}" ps --status running --services 2>/dev/null | grep -qx "$1"
+}
+
+airflow_running() {
+  local s
+  for s in "${AIRFLOW_SERVICES[@]}"; do
+    if service_running "$s"; then
+      return 0
+    fi
+  done
+  return 1
 }
 
 loop_running() {
@@ -231,7 +249,8 @@ opt_preflight() {
 
 opt_start_stack() {
   title "2. Start the stack"
-  run make demo-lite LITE_EXCLUDED="k6" K6_DURATION="$DEFAULT_K6_DURATION"
+  info "make demo-lite leaves out Kafka UI and Airflow: start them with options 14 and 9 when you show them"
+  run make demo-lite K6_DURATION="$DEFAULT_K6_DURATION"
   wait_healthy "$HEALTH_TIMEOUT"
 }
 
@@ -329,16 +348,27 @@ opt_heal() {
 
 opt_airflow_grafana() {
   title "9. Airflow and Grafana"
-  local missing=() s
-  for s in airflow-postgres airflow-scheduler airflow-webserver grafana; do
-    service_running "$s" || missing+=("$s")
-  done
-  if [ "${#missing[@]}" -eq 0 ]; then
-    ok "airflow-postgres, airflow-scheduler, airflow-webserver and grafana already run"
-  else
-    info "not running: ${missing[*]}"
-    run make airflow-on
+  local avail
+  if ! service_running grafana; then
     run "${DC[@]}" up -d --wait --no-deps --no-recreate grafana
+  fi
+  if airflow_running; then
+    ok "Airflow already runs"
+  else
+    if service_running kafka-ui; then
+      warn "Kafka UI also runs: stop it with option 15 if memory is short"
+    fi
+    avail="$(host_available_mb)"
+    if [ "$avail" -lt "$AIRFLOW_MIN_AVAILABLE_MB" ]; then
+      warn "host has ${avail} MB available, under ${AIRFLOW_MIN_AVAILABLE_MB} MB: stopping k6 before Airflow starts"
+      if service_running k6; then
+        run "${DC[@]}" stop k6
+      fi
+      info "restart traffic after the Airflow step with option 3"
+    else
+      ok "host has ${avail} MB available"
+    fi
+    run make airflow-on
   fi
   info "Airflow  http://localhost:8081  (AIRFLOW_ADMIN_USER / AIRFLOW_ADMIN_PASSWORD in .env)"
   info "Grafana  http://localhost:3000  (GRAFANA_ADMIN_USER / GRAFANA_ADMIN_PASSWORD in .env)"
@@ -346,6 +376,26 @@ opt_airflow_grafana() {
   if loop_running && confirm "Pause pipeline_loop now? (restart it later with option 4 or make loop)"; then
     stop_loop
   fi
+  printf '%sREMINDER%s when the Airflow step is done, run option 16 (Airflow off) to free about 1.4 GB\n' "$YELLOW" "$RESET"
+}
+
+opt_kafka_ui_on() {
+  title "14. Kafka UI on"
+  if airflow_running; then
+    warn "Airflow also runs: stop it with option 16 if memory is short"
+  fi
+  run "${DC[@]}" up -d --wait --no-deps --no-recreate kafka-ui
+  info "Kafka UI  http://localhost:8085   (turn it off with option 15 after the Kafka steps)"
+}
+
+opt_kafka_ui_off() {
+  title "15. Kafka UI off"
+  run "${DC[@]}" stop kafka-ui
+}
+
+opt_airflow_off() {
+  title "16. Airflow off"
+  run make airflow-off
 }
 
 opt_reset_layout() {
@@ -433,12 +483,13 @@ opt_stop() {
 menu() {
   printf '\n%sTraceLake demo%s  %s(project: %s)%s\n' "$BOLD" "$RESET" "$DIM" "$(project_name || true)" "$RESET"
   cat << 'EOF'
-  1) Preflight            6) Run prediction        11) Open URLs
-  2) Start the stack      7) Inject a fault        12) Full auto (1, 2, 3, 4, wait, 6)
-  3) Start traffic        8) Heal                  13) Stop (make down, keeps volumes)
-  4) Start Spark          9) Airflow and Grafana
-  5) Status              10) Fix "timeline layout 2"
-  0) Quit
+   1) Preflight          7) Inject a fault             13) Stop (make down, keeps volumes)
+   2) Start the stack    8) Heal                       14) Kafka UI on
+   3) Start traffic      9) Airflow and Grafana        15) Kafka UI off
+   4) Start Spark       10) Fix "timeline layout 2"    16) Airflow off
+   5) Status            11) Open URLs
+   6) Run prediction    12) Full auto (1, 2, 3, 4, wait, 6)
+   0) Quit
 EOF
 }
 
@@ -480,6 +531,9 @@ main() {
       11) dispatch opt_urls ;;
       12) dispatch opt_full_auto ;;
       13) dispatch opt_stop ;;
+      14) dispatch opt_kafka_ui_on ;;
+      15) dispatch opt_kafka_ui_off ;;
+      16) dispatch opt_airflow_off ;;
       "") ;;
       *) warn "unknown option: $choice" ;;
     esac

@@ -141,17 +141,19 @@ make airflow-on  # only for the Airflow step, then make airflow-off
 | Option | What it does |
 |---|---|
 | 1 | Preflight: Docker context `desktop-linux`, Docker reachable, repo root, containers of the same project from another folder |
-| 2 | `make demo-lite LITE_EXCLUDED="k6"` (every service), then waits until all are healthy |
+| 2 | `make demo-lite` (no Kafka UI, no Airflow), then waits until all services are healthy |
 | 3 | k6 for a duration you choose (default 120m) |
 | 4 | `make bronze`, `make catchup`, `make loop` |
 | 5 | Last detection (window, root cause, candidates) and Gold rows per service |
 | 6 | Prediction: checks 25 Gold rows per service, pauses the loop, runs `predict_red_metrics`, restarts the loop |
 | 7, 8 | Inject F1, F2 or F5 and wait for the detection; heal and show `incidents.csv` |
-| 9 | Airflow and Grafana with their URLs, and an offer to pause the loop |
+| 9 | Starts Airflow (and Grafana if needed), stopping k6 first when the host has less than 1.5 GB available; prints the URLs, offers to pause the loop, reminds to run 16 after |
 | 10 | Empties the `silver` and `gold` buckets after a confirmation and rebuilds the last hour (tables refused for timeline layout 2) |
 | 11, 12, 13 | Open the URLs; full auto (1 to 4, wait for Gold, 6); `make down` (volumes kept) |
+| 14, 15 | Kafka UI on (http://localhost:8085) and off |
+| 16 | Airflow off (`make airflow-off`) |
 
-Option 2 starts every service, so it needs the memory margin described below; for 12 GB, use `make demo-lite` and skip option 2.
+Options 9 and 14 warn when the other one (Airflow or Kafka UI) already runs: run them one at a time, see the memory section below.
 
 ### Memory on demo day
 
