@@ -60,12 +60,17 @@ A failed request gets its SERVER span from a small layer in front of `otelhttp` 
 
 ## Telemetry
 
-Go has no runtime agent, so the service sets up the OTel SDK in `initTracer` and wraps each business route with `otelhttp`, which emits a `SERVER` span named after the route and reads the W3C `traceparent` header sent by `orders`. The SDK reads standard env vars:
+Go has no runtime agent, so the service sets up the OTel SDK in `initTracer` and wraps each business route with `otelhttp`, which emits a `SERVER` span named after the route and reads the W3C `traceparent` header sent by `orders`.
+
+`initMeter` sets up an OTLP `MeterProvider` with a periodic reader, so `otelhttp` also records its HTTP server metrics per route: `http.server.duration` (milliseconds), `http.server.request.size` and `http.server.response.size`. The collector sends them to the `otel.metrics` topic. The `503` answers of chaos fault F2 skip `otelhttp` (see above), so they appear in the traces but not in these metrics.
+
+The SDK reads standard env vars:
 
 | Variable | Example |
 |---|---|
 | `OTEL_SERVICE_NAME` | `restaurants` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://otel-collector:4318` |
+| `OTEL_METRIC_EXPORT_INTERVAL` | `15000` (milliseconds between two metric exports) |
 
 ## Run locally
 

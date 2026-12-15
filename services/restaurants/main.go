@@ -15,8 +15,10 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
@@ -157,6 +159,19 @@ func initTracer(ctx context.Context) (func(context.Context) error, error) {
 	return tp.Shutdown, nil
 }
 
+// initMeter sends the metrics of otelhttp (request duration and sizes per route) over OTLP HTTP.
+// Like the tracer, it reads OTEL_SERVICE_NAME, OTEL_RESOURCE_ATTRIBUTES and
+// OTEL_EXPORTER_OTLP_ENDPOINT, and the periodic reader reads OTEL_METRIC_EXPORT_INTERVAL.
+func initMeter(ctx context.Context) (func(context.Context) error, error) {
+	exporter, err := otlpmetrichttp.New(ctx)
+	if err != nil {
+		return nil, err
+	}
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exporter)))
+	otel.SetMeterProvider(mp)
+	return mp.Shutdown, nil
+}
+
 // traced wraps a handler in a SERVER span named after its route.
 func traced(route string, h http.HandlerFunc) http.Handler {
 	return otelhttp.NewHandler(otelhttp.WithRouteTag(route, h), route)
@@ -169,6 +184,10 @@ func main() {
 	shutdown, err := initTracer(ctx)
 	if err != nil {
 		log.Fatalf("otel init: %v", err)
+	}
+	shutdownMeter, err := initMeter(ctx)
+	if err != nil {
+		log.Fatalf("otel metrics init: %v", err)
 	}
 
 	mux := http.NewServeMux()
@@ -206,4 +225,5 @@ func main() {
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
 	_ = shutdown(shutdownCtx)
+	_ = shutdownMeter(shutdownCtx)
 }
