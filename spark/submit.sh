@@ -14,6 +14,18 @@ set -euo pipefail
 JOB="${1:?usage: submit.sh <job_name> [args]}"
 shift
 
+# The master and Airflow share a directory on this Compose host. Hold the lock
+# across spark-submit, including Ivy resolution, and let the kernel release it.
+# Shared batch locks exclude the live loop even if it starts after Airflow's check.
+lock=()
+if [[ -n "${TRACELAKE_LOOP_LOCK:-}" ]]; then
+  case "$JOB" in
+    pipeline_loop) lock=(flock -n -E 75 "$TRACELAKE_LOOP_LOCK") ;;
+    hudi_maintenance|train_anomaly_model|gold_red_metrics|silver_spans|silver_service_calls|gold_dependency_graph|anomaly_detection)
+      lock=(flock -s -n -E 75 "$TRACELAKE_LOOP_LOCK") ;;
+  esac
+fi
+
 # Canonical writers register compatible new tables by default. argparse accepts
 # an explicit job argument after this default, so controlled tests can select a catalog.
 case "$JOB" in
@@ -36,7 +48,7 @@ DRIVER_IVY_DIR="${SPARK_DRIVER_IVY_DIR:-/tmp/.ivy2}"
 # so a driver JVM grew 700 MB past its heap. Two arenas keep driver and executors close to it.
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 
-exec "${SPARK_HOME:-/opt/spark}/bin/spark-submit" \
+exec "${lock[@]}" "${SPARK_HOME:-/opt/spark}/bin/spark-submit" \
   --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" \
   --packages "$PACKAGES" \
   --conf spark.jars.ivy="$DRIVER_IVY_DIR" \

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import subprocess
 from collections.abc import Sequence
@@ -12,8 +11,6 @@ from urllib.request import Request, urlopen
 
 from airflow.exceptions import AirflowException
 from airflow.hooks.base import BaseHook
-
-log = logging.getLogger(__name__)
 
 DEFAULT_ARGS = {
     "owner": "tracelake",
@@ -26,6 +23,10 @@ SPARK_SUBMIT = "/opt/tracelake/spark/submit.sh"
 
 def run_spark_job(job: str, arguments: Sequence[str]) -> None:
     """Submit a Python job from the scheduler to the existing Spark cluster."""
+    if job in {"hudi_maintenance", "train_anomaly_model"} and pipeline_running():
+        raise AirflowException(
+            f"Schedule {job} outside the live pipeline window. Both worker cores are in use."
+        )
     spark = BaseHook.get_connection("tracelake_spark")
     minio = BaseHook.get_connection("tracelake_minio")
     environment = {
@@ -38,9 +39,24 @@ def run_spark_job(job: str, arguments: Sequence[str]) -> None:
     subprocess.run(["bash", SPARK_SUBMIT, job, *arguments], env=environment, check=True)
 
 
-def todo(step: str, **_context) -> None:
-    """Placeholder task body. Replace with the real implementation."""
-    log.info("TODO: %s", step)
+def minio_client():
+    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
+
+    return S3Hook(aws_conn_id="tracelake_minio").get_conn()
+
+
+def pipeline_running() -> bool:
+    """Check the exclusive lock held by the live Spark loop on this Compose host."""
+    import fcntl
+
+    directory = os.open(os.environ["TRACELAKE_LOOP_LOCK"], os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(directory)
+    return False
 
 
 def query_trino(sql: str) -> list[list[object]]:
@@ -53,6 +69,7 @@ def query_trino(sql: str) -> list[list[object]]:
         headers={
             "Content-Type": "text/plain; charset=utf-8",
             "X-Trino-User": connection.login or "airflow",
+            "X-Trino-Time-Zone": "UTC",
         },
         method="POST",
     )

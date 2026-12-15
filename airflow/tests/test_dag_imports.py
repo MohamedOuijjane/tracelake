@@ -1,6 +1,5 @@
 """Every DAG in airflow/dags must import cleanly and follow basic rules."""
 
-import sys
 from pathlib import Path
 
 import pytest
@@ -8,8 +7,6 @@ import pytest
 from airflow.models import DagBag
 
 DAGS_DIR = Path(__file__).resolve().parents[1] / "dags"
-# The scheduler puts the dags folder on sys.path, so DAGs can import _common. Do the same here.
-sys.path.insert(0, str(DAGS_DIR))
 EXPECTED = {"daily_performance_report", "hudi_maintenance", "model_retrain", "data_quality"}
 
 

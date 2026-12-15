@@ -2,7 +2,7 @@
 
 A step by step demo of the whole platform, about 10 minutes, for one person on a laptop. Each step gives the command or URL, what to show on screen, and one sentence to say.
 
-Steps 1 to 8 work on `develop` (steps 5 and 6 since Silver and Gold are registered in the Hive Metastore). Step 9 has open points, listed under [To verify at integration](#to-verify-at-integration).
+For the full stack on an Ubuntu VM, follow [Démonstration sur une VM Azure](demo-azure.md). The laptop sequence below starts Airflow only for step 9.
 
 ## Before you start
 
@@ -124,7 +124,7 @@ curl -s -o /dev/null -w 'order took %{time_total} s\n' -X POST localhost:8000/ap
 
 Show: an order takes about 0.2 s before and a little over 2 s during F1. Measured on spans, the orders to payments call goes from about 90 ms to about 2100 ms while the payments SERVER span stays near 90 ms (the delay is in the network, see [loadgen/chaos](../loadgen/chaos/README.md)). Then, after Gold has a few minutes of F1, the `Latency p95 (ms)` panel in Grafana rises for orders and gateway.
 
-Then the detection result, 3 to 4.5 minutes after `make chaos` (the loop runs 2 to 3 minutes behind real time):
+Watch **Grafana → Alerting → Alert rules → TraceLake service anomaly**. Keep F1 active until Spark publishes at least two complete abnormal minutes for the same service and Grafana evaluates them. Check the detection result in the loop log. Delays vary with the machine.
 
 ```
 docker compose exec spark-master tail -n 1 /tmp/pipeline_loop.log
@@ -153,23 +153,15 @@ Say: "Every fault we inject is written down with its exact start and end, which 
 
 ### 9. Airflow (1 min)
 
-Airflow is not part of `make demo-lite`. Start it about 2 minutes before this step, and stop it after:
+On `make demo-lite`, start Airflow about two minutes before this step with `make airflow-on`. The full profile already includes it. Wait for at least six minutes of processed traffic before triggering the checks.
 
 ```
-make airflow-on
-make airflow-off
+make demo-checks
 ```
 
-Show: Airflow, http://localhost:8081, DAGs `daily_performance_report`, `data_quality`, `hudi_maintenance`, `model_retrain`. Unpause and trigger the two that query the lakehouse:
+In Airflow at http://localhost:8081, open the Grid for `data_quality` and `daily_performance_report`. The command enables both schedules and triggers the runs. Check for green tasks and inspect `quality/<run_id>.json` and `reports/<date>.csv` in the MinIO `gold` bucket.
 
-```
-docker compose exec airflow-scheduler airflow dags unpause data_quality
-docker compose exec airflow-scheduler airflow dags trigger data_quality
-docker compose exec airflow-scheduler airflow dags unpause daily_performance_report
-docker compose exec airflow-scheduler airflow dags trigger daily_performance_report
-```
-
-Show: the runs turning green in the Grid view; the report file `reports/<date>.csv` in the MinIO `gold` bucket.
+Leave `hudi_maintenance` and `model_retrain` paused during the live loop. On a laptop you can stop Airflow with `make airflow-off` after both runs finish.
 
 Say: "Airflow runs the checks and the daily report on a schedule, so nobody has to start them by hand."
 
@@ -220,8 +212,7 @@ Record one full run the day before and keep the file with the slides.
 
 Use a terminal font of 16 pt or more, close notifications, and record the steps in the order above with the same commands, so the video can replace any live step that fails.
 
-## To verify at integration
+## Final checks
 
-These parts depend on work still in progress and could not be run end to end on `develop` yet. Check each one at the integration run and update this file.
-
-- Step 9: all DAGs are paused by default, `data_quality` and `daily_performance_report` query the Silver and Gold tables of step 5, and the Gold refresh task in `daily_performance_report` is still a TODO. `data_quality` turns green, but only `silver_keys_unique` runs a query; its other checks are placeholders.
+- Confirm that all seven quality checks ran and the CSV includes the simulation date and active services.
+- After `make heal`, wait for fresh normal RED minutes and verify the alert returns to Normal. Error or No Data needs investigation.

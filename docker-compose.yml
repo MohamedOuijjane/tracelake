@@ -164,11 +164,13 @@ services:
     environment:
       <<: *spark-env
       SPARK_DAEMON_MEMORY: 512m
+      TRACELAKE_LOOP_LOCK: /run/tracelake-loop
     ports:
       - "8080:8080"
       - "7077:7077"
     volumes:
       - ./spark:/opt/tracelake/spark:ro
+      - spark-loop-lock:/run/tracelake-loop:ro
       # Ivy cache of spark-submit --packages, kept across restarts (see spark/submit.sh).
       - spark-ivy:/tmp/.ivy2
     healthcheck:
@@ -540,10 +542,12 @@ services:
       PYSPARK_PYTHON: python3
       SPARK_LOCAL_HOSTNAME: airflow-scheduler
       SPARK_DRIVER_IVY_DIR: /tmp/tracelake-ivy
+      TRACELAKE_LOOP_LOCK: /run/tracelake-loop
     volumes:
       - ./airflow/dags:/opt/airflow/dags:ro
       - airflow-logs:/opt/airflow/logs
       - ./spark:/opt/tracelake/spark:ro
+      - spark-loop-lock:/run/tracelake-loop:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8974/health"]
       interval: 30s
@@ -722,3 +726,4 @@ volumes:
   hive-metastore-db-data: # Preserved Hive 4 metadata; never mounted by Hive 3.
   hive3-metastore-db-data:
   spark-ivy:
+  spark-loop-lock:

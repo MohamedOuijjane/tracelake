@@ -4,12 +4,32 @@ Airflow 2.10.5 with LocalExecutor and its own Postgres. DAGs are mounted read on
 
 | DAG | Schedule | Purpose |
 |---|---|---|
-| `daily_performance_report` | 06:00 daily | Daily RED CSV in MinIO |
+| `daily_performance_report` | 06:00 UTC daily | Daily RED CSV and availability budgets in MinIO |
 | `hudi_maintenance` | 02:00 daily | Compact Silver spans, then clean old file versions |
 | `model_retrain` | Monday 03:00 | Save dated KMeans models trained on the previous seven days |
-| `data_quality` | hourly at :15 | Check that Silver span keys are unique |
+| `data_quality` | hourly at :15 | Seven checks across Bronze, Silver, Gold and Kafka |
 
-The table lists the implemented actions. Tasks that still call `todo` log the planned action.
+## During a simulation
+
+Start the [live pipeline](../docs/demo.md) with traffic. If using `make demo-lite`, run `make airflow-on` first. After Gold contains at least six minutes of recent traffic, run `make demo-checks` once. It enables the quality and daily report schedules and submits a manual run of each. Confirm the results in the Airflow Grid. The two Spark maintenance and training DAGs stay paused on a new installation. They refuse to submit while `pipeline_loop` is active.
+
+| Check | Condition for success |
+|---|---|
+| Bronze freshness | Latest committed Parquet file is less than 15 minutes old |
+| Bronze volume | Rows arrived in the last hour. With at least two active comparison days out of seven, the count is within three standard deviations for the same hour |
+| Silver keys | Unique pairs of `trace_id` and `span_id` |
+| Silver fields | At least one row and no empty trace ID, span ID, service or start time |
+| Silver compaction | Estimated outstanding log file count below 100 by default, grouped by partition and file ID |
+| Gold completeness | Each Silver SERVER service-minute in the hour ending five minutes ago has requests in RED. An empty window fails |
+| Kafka lag | Fewer than 100,000 messages between the last committed Bronze checkpoint and Kafka high watermarks |
+
+Check results go to `gold/quality/<run_id>.json`. A failed check also sends a `data_quality` event to the Kafka topic `alerts` and fails the run. With fewer than two comparison days, `baseline_ready` is false and only the nonzero volume check applies.
+
+The Silver SQL checks and the expected minutes for Gold use [Trino's read-optimized view](../docs/lakehouse-canonical.md). Updates still in Hudi log files become visible after compaction. The log count is an estimate based on file names.
+
+On the single Compose host, Spark and the scheduler share the read-only `spark-loop-lock` volume. `submit.sh` holds an exclusive directory lock during the live loop and takes a shared lock for conflicting batch submissions. Airflow checks the same lock locally. Exit code 75 indicates a conflicting submission. The OS releases the lock on exit. Use the provided launcher for this coordination.
+
+The scheduled report covers the previous UTC day and skips days without server traffic. A manual run covers today up to the last complete minute by default. Use the run configuration `{"report_date":"2026-12-15"}` to select a date. During live traffic, the report reads Gold maintained by the loop. When the loop is idle it first submits `gold_red_metrics` for the selected day. The file `gold/reports/YYYY-MM-DD.csv` includes the maximum minute p95 and request-weighted availability, burn rate and remaining error budget over 24 hours and 30 days. The target is 99% as in [Reliability](../grafana/README.md). Windows reflect the data available since collection began.
 
 UI: http://localhost:8081, login from `.env`.
 

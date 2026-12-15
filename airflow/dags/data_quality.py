@@ -1,105 +1,104 @@
-"""Hourly data quality checks across Bronze, Silver and Gold."""
+"""Hourly checks across the live Bronze, Silver, Gold and Kafka pipeline."""
 
 from __future__ import annotations
 
 import json
-from datetime import datetime
-from urllib.request import Request, urlopen
+from datetime import datetime, timedelta, timezone
 
-from _common import DEFAULT_ARGS, todo
+import _quality
+from _common import DEFAULT_ARGS, minio_client
 
 from airflow import DAG
 from airflow.exceptions import AirflowException, AirflowFailException
-from airflow.hooks.base import BaseHook
 from airflow.operators.empty import EmptyOperator
 from airflow.operators.python import PythonOperator
 
+CHECKS = (
+    _quality.bronze_freshness,
+    _quality.bronze_volume,
+    _quality.silver_keys_unique,
+    _quality.silver_required_fields,
+    _quality.silver_compaction_lag,
+    _quality.gold_completeness,
+    _quality.kafka_consumer_lag,
+)
 
-def check_silver_keys_unique() -> None:
-    """Check that each trace_id and span_id pair is unique in Silver."""
-    sql = """
-        SELECT trace_id, span_id, COUNT(*) AS occurrences
-        FROM hudi.silver.spans
-        GROUP BY trace_id, span_id
-        HAVING COUNT(*) > 1
-        LIMIT 1
-    """
-    connection = BaseHook.get_connection("tracelake_trino")
-    protocol = connection.extra_dejson.get("protocol", "http")
-    request = Request(
-        f"{protocol}://{connection.host}:{connection.port or 8080}/v1/statement",
-        data=sql.encode("utf-8"),
-        headers={
-            "Content-Type": "text/plain; charset=utf-8",
-            "X-Trino-User": connection.login or "airflow",
-        },
-        method="POST",
+
+def publish_failure(run_id, payload):
+    from confluent_kafka import Producer
+
+    errors = []
+
+    def delivered(error, message):
+        if error:
+            errors.append(str(error))
+
+    producer = Producer(
+        {
+            "bootstrap.servers": _quality.BROKERS,
+            "enable.idempotence": True,
+            "message.timeout.ms": 15000,
+        }
     )
+    producer.produce("alerts", key=run_id, value=payload, on_delivery=delivered)
+    if producer.flush(20) or errors:
+        raise AirflowException(f"Could not deliver quality alert to Kafka: {errors}")
 
-    duplicate = None
-    while True:
-        with urlopen(request, timeout=30) as response:
-            page = json.load(response)
 
-        if "error" in page:
-            raise AirflowException(f"Trino query failed: {page['error']['message']}")
-        if page.get("data"):
-            duplicate = page["data"][0]
+def publish_results(dag_run, ti):
+    """Keep a report even when a check fails. Never swallow an upstream failure."""
+    states = {task.task_id: task.state for task in dag_run.get_task_instances()}
+    results = {}
+    failed = []
+    for check in CHECKS:
+        name = check.__name__
+        state = states.get(name, "missing")
+        results[name] = {"state": state}
+        if state == "success":
+            results[name]["metrics"] = ti.xcom_pull(task_ids=name)
+        else:
+            failed.append(name)
 
-        next_uri = page.get("nextUri")
-        if not next_uri:
-            break
-        request = Request(next_uri)
-
-    if duplicate is not None:
-        trace_id, span_id, occurrences = duplicate
-        raise AirflowFailException(
-            f"Duplicate Silver span: trace_id={trace_id}, span_id={span_id}, "
-            f"occurrences={occurrences}"
+    run_id = dag_run.run_id
+    key = f"quality/{run_id}.json"
+    payload = json.dumps(
+        {"type": "data_quality", "run_id": run_id, "failed": failed, "checks": results}
+    ).encode()
+    try:
+        minio_client().put_object(
+            Bucket="gold", Key=key, Body=payload, ContentType="application/json"
         )
+    finally:
+        # A MinIO outage can itself be the reason that several checks failed.
+        if failed:
+            publish_failure(run_id, payload)
+    if failed:
+        raise AirflowFailException(f"Failed quality checks: {', '.join(failed)}. See gold/{key}")
+    return f"s3://gold/{key}"
 
-
-CHECKS = {
-    "bronze_freshness": "latest Bronze partition is less than 15 minutes old",
-    "bronze_volume": "row count in the last hour is within 3 std of the 7 day mean",
-    "silver_keys_unique": "no duplicate (trace_id, span_id) in silver.spans",
-    "silver_required_fields": "trace_id, span_id, service, start_ts are never null",
-    "silver_compaction_lag": "pending MoR log files below threshold",
-    "gold_completeness": "every active service has a row for each minute of the last hour",
-    "kafka_consumer_lag": "bronze_ingest lag on otel.traces below 100k",
-}
 
 with DAG(
     dag_id="data_quality",
-    description="Freshness, volume, uniqueness and completeness checks",
+    description="Freshness, volume, uniqueness, completeness and lag checks",
     schedule="15 * * * *",
-    start_date=datetime(2026, 1, 1),
+    start_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
     catchup=False,
+    max_active_runs=1,
+    max_active_tasks=2,
     default_args=DEFAULT_ARGS,
     tags=["quality"],
 ) as dag:
     start = EmptyOperator(task_id="start")
-
-    # TODO: on failure, publish a message to the alerts topic and fail the task.
     report = PythonOperator(
         task_id="publish_results",
-        python_callable=todo,
-        op_kwargs={"step": "write check results to s3://gold/quality/ and alerts topic"},
+        python_callable=publish_results,
         trigger_rule="all_done",
     )
-    # A terminal task with the default success rule propagates failures to the DAG run.
-    checks_passed = EmptyOperator(task_id="checks_passed", trigger_rule="all_success")
-
-    for check_id, description in CHECKS.items():
-        check_callable = todo
-        check_kwargs = {"step": description}
-        if check_id == "silver_keys_unique":
-            check_callable = check_silver_keys_unique
-            check_kwargs = {}
-
+    checks_passed = EmptyOperator(task_id="checks_passed")
+    for check in CHECKS:
         task = PythonOperator(
-            task_id=check_id,
-            python_callable=check_callable,
-            op_kwargs=check_kwargs,
+            task_id=check.__name__,
+            python_callable=check,
+            execution_timeout=timedelta(minutes=10),
         )
         start >> task >> [report, checks_passed]

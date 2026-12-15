@@ -2,6 +2,8 @@
 
 A real-time observability platform for microservices, demonstrated on a food delivery platform: it collects traces and metrics with OpenTelemetry,  streams them through Kafka, stores them in a Hudi lakehouse, detects performance anomalies with Spark, and shows service health in Grafana.
 
+[Guide en français pour lancer la simulation complète sur une VM Azure](docs/demo-azure.md)
+
 ## Why
 
 When a lunch order crosses five services and gets slow, the hard part is finding which service is responsible. Logs on each box tell part of the story. tracelake keeps every span, joins them into call paths, computes rate, errors and latency per service every minute, and flags the service whose behaviour changed. The goal is to answer "who slowed down, since when, and what calls it" from one dashboard.
