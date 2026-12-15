@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
 # Startup checks for the Spark jobs, run inside spark-master by the Makefile.
 # Usage: bash /opt/tracelake/spark/guard.sh <command> <job> [timeout_seconds]
+#        bash /opt/tracelake/spark/guard.sh lock
 #
 #   running <job>             exit 0 if a driver of spark/jobs/<job>.py runs in this container
 #   wait-executor <job> [s]   wait until the application of <job> has an executor (default 900 s)
 #   stop <job> [s]            stop every process of <job> (TERM, then KILL after s seconds, default 30)
+#   lock                      state of the TRACELAKE_LOOP_LOCK directory (see spark/submit.sh):
+#                             prints "held", then one "<job> shared|exclusive" line per holder
+#                             visible in this container, and exits 0; prints "free" and exits 1;
+#                             prints "unset" and exits 3 when TRACELAKE_LOOP_LOCK is not set.
+#                             The lock lives on a volume shared with airflow-scheduler, so a
+#                             holder there is only named when this runs in airflow-scheduler.
 #
 # In client mode every driver runs here, so its spark-submit process is visible in /proc from
 # the moment it starts, before the application registers with the master.
@@ -14,9 +21,13 @@
 # first job must reach this point before any other job starts.
 set -euo pipefail
 
-USAGE="usage: guard.sh running|wait-executor|stop <job> [timeout_seconds]"
+USAGE="usage: guard.sh running|wait-executor|stop <job> [timeout_seconds] | guard.sh lock"
 CMD="${1:?$USAGE}"
-JOB="${2:?$USAGE}"
+if [ "$CMD" = lock ]; then
+  JOB=""
+else
+  JOB="${2:?$USAGE}"
+fi
 TIMEOUT="${3:-}"
 MASTER_JSON="${SPARK_MASTER_JSON:-http://localhost:8080/json/}"
 
@@ -73,6 +84,25 @@ still_alive() {
     stat="${stat##*) }"
     [ "${stat%% *}" = Z ] || echo "$pid"
   done
+}
+
+# Prints "<job> shared|exclusive" for each process of this container holding a flock on the
+# lock directory, from /proc/locks: "N: FLOCK ADVISORY READ|WRITE <pid> <maj:min:inode> ...".
+# flock -n never waits, so there are no "->" waiter lines to skip. submit.sh runs
+# "flock ... spark-submit ... jobs/<job>.py", so the holder's command line names the job.
+lock_holders() {
+  local ino _ kind mode pid dev cmd job
+  ino="$(stat -Lc %i "$1")"
+  while read -r _ kind _ mode pid dev _; do
+    [ "$kind" = FLOCK ] && [ "${dev##*:}" = "$ino" ] || continue
+    cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" || cmd=""
+    if [[ "$cmd" =~ jobs/([A-Za-z0-9_]+)[.]py ]]; then
+      job="${BASH_REMATCH[1]}"
+    else
+      job="pid_$pid"
+    fi
+    if [ "$mode" = READ ]; then echo "$job shared"; else echo "$job exclusive"; fi
+  done < /proc/locks
 }
 
 # Cores granted to the running application named <job>, 0 when it is not registered yet.
@@ -141,6 +171,19 @@ case "$CMD" in
       exit 1
     fi
     echo "$JOB stopped"
+    ;;
+  lock)
+    LOCK="${TRACELAKE_LOOP_LOCK:-}"
+    if [ -z "$LOCK" ]; then
+      echo "unset"
+      exit 3
+    fi
+    if flock -n "$LOCK" true; then
+      echo "free"
+      exit 1
+    fi
+    echo "held"
+    lock_holders "$LOCK" | sort -u
     ;;
   *)
     echo "unknown command: $CMD" >&2
