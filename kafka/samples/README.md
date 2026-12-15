@@ -4,7 +4,9 @@
 
 Format: one OTLP JSON `ExportTraceServiceRequest` per line, as written by the collector. Spans are grouped by `resourceSpans` and `scopeSpans`, and the service name is in the `service.name` resource attribute.
 
-The fields we keep after flattening are defined in [contracts/span.avsc](../../contracts/span.avsc).
+`otel-metrics-sample.jsonl` holds 5 messages taken from the `otel.metrics` topic with k6 running against `make demo-lite`, chosen so the five services are in it. Format: one OTLP JSON `ExportMetricsServiceRequest` per line (`resourceMetrics`, then `scopeMetrics`, then `metrics` with `sum`, `gauge` or `histogram` data points). No job reads it yet. The metric names per service are listed in [docs/architecture.md](../../docs/architecture.md#metrics).
+
+The span fields we keep after flattening are defined in [contracts/span.avsc](../../contracts/span.avsc).
 
 The Spark tests read it to check the jobs on real data without starting the whole platform: [test_bronze.py](../../spark/tests/test_bronze.py) (every message stays in Bronze, none goes to the DLQ) and [test_silver_sample.py](../../spark/tests/test_silver_sample.py) (every span parses into the contract, and Gold counts SERVER spans only).
 

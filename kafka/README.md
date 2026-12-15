@@ -6,9 +6,16 @@ Single Kafka 3.9.1 broker in KRaft mode (no ZooKeeper). Auto topic creation is o
 |---|---|---|---|
 | `otel.traces` | 6 | 3 days | OTel Collector |
 | `otel.traces.dlq` | 3 | 7 days | `bronze_ingest.py`: `otel.traces` messages it cannot parse |
-| `otel.metrics` | 3 | 3 days | OTel Collector |
+| `otel.metrics` | 3 | 3 days | OTel Collector: OTLP metrics of the five services, every 15 s. Not read by Spark yet |
 | `otel.logs` | 3 | 1 day | OTel Collector |
 | `alerts` | 1 | 7 days | `anomaly_detection.py` and failed Airflow `data_quality` checks |
+
+Read a few metric messages, with the stack and k6 running:
+
+```
+docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 --topic otel.metrics --max-messages 3
+```
 
 `make seed` pushes sample OTLP JSON spans to `otel.traces` with [seed-sample-spans.sh](seed-sample-spans.sh), useful with the `core` profile only.
 

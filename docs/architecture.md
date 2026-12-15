@@ -16,11 +16,11 @@ flowchart TD
   gw & ord & rest & pay & del -->|OTLP HTTP :4318| col[OTel Collector]
 
   col -->|kafka exporter, otlp_json<br/>keyed by trace id| t1[[otel.traces]]
-  col --> t2[[otel.metrics]]
+  col -->|otlp_json, every 15 s| t2[[otel.metrics]]
   col --> t3[[otel.logs]]
 
   t1 -->|bronze_ingest.py<br/>Structured Streaming| b[(s3a://bronze/otel_traces<br/>Parquet, date/hour)]
-  t2 -.->|TODO| bm[(s3a://bronze/otel_metrics)]
+  t2 -.->|not read by Spark yet| bm[(s3a://bronze/otel_metrics)]
   b -->|silver_spans.py<br/>Hudi MoR upsert| s[(s3a://silver/spans)]
   s --> sc[(s3a://silver/service_calls)]
   bm -.-> sm[(s3a://silver/metrics)]
@@ -54,6 +54,22 @@ orders       CLIENT  UPDATE orders.food_orders
 ```
 
 This is a simplified view of a real trace: the agents also add `INTERNAL` spans for Spring Data, Hibernate and the ASGI send and receive steps.
+
+## Metrics
+
+The five services also export OTLP metrics every 15 s (`OTEL_METRIC_EXPORT_INTERVAL=15000` in `docker-compose.yml`). The collector writes them to `otel.metrics` as OTLP JSON, one `ExportMetricsServiceRequest` per message, with the service in the `service.name` resource attribute. Spark does not read this topic yet: RED metrics in Gold are still computed from the spans.
+
+| Service | Source | Metrics |
+|---|---|---|
+| gateway | Java agent | `http.server.request.duration`, `http.client.request.duration`, `jvm.*` (memory, GC, threads, CPU, classes) |
+| orders | Java agent | same as gateway, plus `db.client.connections.*` (HikariCP pool) |
+| restaurants | `otelhttp` with the Go SDK `MeterProvider` | `http.server.duration`, `http.server.request.size`, `http.server.response.size` |
+| payments | `opentelemetry-instrument` | `http.server.duration`, `http.server.active_requests`, `http.server.request.size`, `http.server.response.size` |
+| delivery | `opentelemetry-instrument` | `http.server.duration`, `http.server.active_requests`, `http.server.response.size` |
+
+The Java agent uses the stable HTTP names (`http.server.request.duration`, in seconds). `otelhttp` 0.59 and the Python instrumentation 0.51b0 still use the older ones (`http.server.duration`, in milliseconds). The Java agent also reports its own exporter counters (`otlp.exporter.*`, `processedSpans`, `queueSize`). A sample is in [kafka/samples/otel-metrics-sample.jsonl](../kafka/samples/otel-metrics-sample.jsonl).
+
+## Trace context
 
 The Java agent (gateway, orders), `otelhttp` (restaurants) and `opentelemetry-instrument` (payments, delivery) all use the W3C `traceparent` header (`OTEL_PROPAGATORS=tracecontext,baggage`), so every span shares one `trace_id`. The collector sets `partition_traces_by_id`, so all spans of a trace land in the same `otel.traces` partition. Silver keeps the span kind, which Gold uses to count only `SERVER` spans in RED metrics and to pair `CLIENT` and `SERVER` spans in the dependency graph.
 
