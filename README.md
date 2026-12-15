@@ -143,7 +143,7 @@ make airflow-on  # only for the Airflow step, then make airflow-off
 | 1 | Preflight: Docker context `desktop-linux`, Docker reachable, repo root, containers of the same project from another folder, `TRACELAKE_LOOP_LOCK` in compose and in the running spark-master |
 | 2 | `make demo-lite` (no Kafka UI, no Airflow), then waits until all services are healthy |
 | 3 | k6 for a duration you choose (default 120m) |
-| 4 | `make bronze`, `make catchup`, `make loop` |
+| 4 | `make bronze`, `make catchup`, `make loop`, then checks 10 s later that the loop still runs; if it exited, prints the end of its log in red and names the job holding the loop lock |
 | 5 | Last detection (window, root cause, candidates) and Gold rows per service |
 | 6 | Prediction: checks 25 Gold rows per service, pauses the loop, runs `predict_red_metrics`, restarts the loop |
 | 7, 8 | Inject F1, F2 or F5 and wait for the detection; heal and show `incidents.csv` |

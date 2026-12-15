@@ -25,6 +25,7 @@ GOLD_WAIT_TIMEOUT="${GOLD_WAIT_TIMEOUT:-2700}"    # option 12: wait for PREDICT_
 AIRFLOW_MIN_AVAILABLE_MB="${AIRFLOW_MIN_AVAILABLE_MB:-1536}"
 AIRFLOW_SERVICES=(airflow-postgres airflow-scheduler airflow-webserver)
 LOOP_LOG=/tmp/pipeline_loop.log
+LOOP_CHECK_DELAY="${LOOP_CHECK_DELAY:-10}"        # after make loop: seconds before checking it still runs
 INCIDENTS=loadgen/chaos/incidents.csv
 DC=(docker compose --profile demo)
 
@@ -100,6 +101,72 @@ airflow_running() {
 
 loop_running() {
   "${DC[@]}" exec -T spark-master bash /opt/tracelake/spark/guard.sh running pipeline_loop
+}
+
+# Explains a pipeline_loop that could not start. submit.sh runs it under an exclusive flock -n on
+# TRACELAKE_LOOP_LOCK and the Airflow Spark jobs under a shared one, so the loop exits at once,
+# with an empty log, while an Airflow job runs. guard.sh lock names the holders it can see in its
+# own container, so ask spark-master and, when Airflow runs, airflow-scheduler.
+# Pass "silent" when the loop printed nothing, as when its flock -n gave up.
+explain_loop_lock() {
+  local state airflow_jobs="" local_jobs="" silent="${1:-}"
+  state="$("${DC[@]}" exec -T spark-master bash /opt/tracelake/spark/guard.sh lock 2>/dev/null || true)"
+  case "${state%%$'\n'*}" in
+    unset)
+      info "TRACELAKE_LOOP_LOCK is not set in spark-master: the exit is not caused by the loop lock"
+      ;;
+    free)
+      if [ "$silent" = silent ]; then
+        info "the loop lock is free now: the job that held it has ended, run option 4 again"
+      else
+        info "the loop lock is free, so the lock did not stop pipeline_loop: read the output above"
+      fi
+      ;;
+    held)
+      local_jobs="$(sed -n '2,$p' <<< "$state" | tr '\n' ' ')"
+      if airflow_running; then
+        airflow_jobs="$("${DC[@]}" exec -T airflow-scheduler bash /opt/tracelake/spark/guard.sh lock 2>/dev/null |
+          sed -n '2,$p' | tr '\n' ' ' || true)"
+      fi
+      if [ -n "$airflow_jobs" ]; then
+        fail "the loop lock is held by an Airflow job: ${airflow_jobs% }. pipeline_loop needs the lock alone: wait for that DAG run to end (Airflow UI), then run option 4 again" || true
+      elif [ -n "$local_jobs" ]; then
+        fail "the loop lock is held by a job started in spark-master: ${local_jobs% }. Wait for it to end, then run option 4 again" || true
+      else
+        fail "the loop lock is held, but no holder is visible in spark-master or airflow-scheduler" || true
+      fi
+      ;;
+    *)
+      warn "could not read the loop lock state in spark-master"
+      ;;
+  esac
+  return 0
+}
+
+# make loop starts pipeline_loop in the background and returns at once, so a loop that exits
+# right away (loop lock taken, bad argument) goes unnoticed. Check it still runs a little later.
+start_loop() {
+  local log
+  run make loop || {
+    fail "make loop failed: start it again with option 4 or make loop"
+    return 1
+  }
+  info "checking in ${LOOP_CHECK_DELAY} s that pipeline_loop still runs"
+  sleep "$LOOP_CHECK_DELAY"
+  if loop_running; then
+    ok "pipeline_loop runs"
+    return 0
+  fi
+  fail "pipeline_loop exited within ${LOOP_CHECK_DELAY} s. Last 15 lines of $LOOP_LOG in spark-master:" || true
+  log="$("${DC[@]}" exec -T spark-master tail -n 15 "$LOOP_LOG" 2>&1 || true)"
+  if [ -n "$log" ]; then
+    printf '%s%s%s\n' "$RED" "$log" "$RESET" >&2
+    explain_loop_lock
+  else
+    printf '%s%s%s\n' "$RED" "(empty: submit.sh exits without a message when the loop lock is taken)" "$RESET" >&2
+    explain_loop_lock silent
+  fi
+  return 1
 }
 
 stop_loop() {
@@ -216,7 +283,7 @@ run_prediction() {
   fi
   run "${DC[@]}" exec -T spark-master bash /opt/tracelake/spark/submit.sh predict_red_metrics || rc=$?
   info "restarting pipeline_loop"
-  run make loop || fail "make loop failed: start it again with option 4 or make loop"
+  start_loop || warn "pipeline_loop is not running after the prediction: start it with option 4"
   if [ "$rc" -ne 0 ]; then
     fail "predict_red_metrics failed (exit code $rc)"
     return 1
@@ -311,8 +378,12 @@ opt_spark() {
   fi
   info "waiting ${BRONZE_SETTLE} s for the first Bronze file"
   sleep "$BRONZE_SETTLE"
-  run make catchup || fail "make catchup failed (no Bronze file yet? is k6 running?)" || return 1
-  run make loop || fail "make loop failed" || return 1
+  if ! run make catchup; then
+    fail "make catchup failed (no Bronze file yet? is k6 running?)" || true
+    explain_loop_lock
+    return 1
+  fi
+  start_loop || return 1
   ok "Bronze and pipeline_loop run; first results in about 2 minutes (option 5)"
 }
 
@@ -472,7 +543,7 @@ opt_reset_layout() {
      for b in silver gold; do mc rm --recursive --force "local/$b" || true; mc mb --ignore-existing "local/$b"; done'
   run make catchup || fail "make catchup failed" || return 1
   if confirm "Restart pipeline_loop?"; then
-    run make loop
+    start_loop || return 1
   fi
 }
 
