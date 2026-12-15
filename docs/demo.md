@@ -193,8 +193,11 @@ Peaks measured with `docker stats` on a fresh install, with k6, the Bronze strea
 | hive-metastore | 538 MiB | 1.25 GiB |
 | minio | 423 MiB | 1 GiB |
 | orders, gateway | about 400 MiB each | 768 MiB |
+| otel-collector | 394 MiB | 512 MiB |
 | all the others | 20 to 220 MiB each | |
-| **Total** | **11.2 GiB** | on 12 GB of Docker memory |
+| **Total** | **about 11.4 GiB** | on 12 GB of Docker memory |
+
+The otel-collector row comes from a later run, after the services started to export metrics every 15 s: `make demo-lite`, 2 minutes of k6, then the F5 control peak (`make control`, 108 virtual users for 3 minutes), with `docker stats` every 15 s. The collector stayed between 366 and 394 MiB during the peak, which is 77 % of its 512 MiB limit. Of that, the process itself used at most 220 MiB (RSS) and its Go heap at most 66 MiB; the rest is page cache counted by `docker stats`. `memory_limiter` starts to refuse data when the heap goes above 307 MiB (its 409 MiB limit, 80 % of 512, minus the 102 MiB spike margin), far above the 66 MiB seen, and its logs and the collector counters showed no refused and no failed span, metric point or log record. At the previous 384 MiB limit the collector already reached 367 MiB (96 %) at normal traffic, so the limit was raised to 512 MiB. The total adds this increase to the earlier measurement.
 
 On a laptop with 16 GB, the host had only 820 MB left at the peak, and Docker Desktop was killed twice for lack of memory during earlier runs. So, on demo day:
 

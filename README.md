@@ -67,6 +67,18 @@ make up-full
 make order
 ```
 
+## Kafka topics
+
+| Topic | Partitions | Content | Read by |
+|---|---|---|---|
+| `otel.traces` | 6 | OTLP JSON spans of the five services, keyed by trace id | `bronze_ingest.py` |
+| `otel.traces.dlq` | 3 | `otel.traces` messages Bronze cannot parse | `make dlq-peek` |
+| `otel.metrics` | 3 | OTLP JSON metrics of the five services, every 15 s (HTTP, JVM, DB pool) | Not read by Spark yet; Kafka UI, `kafka-console-consumer` |
+| `otel.logs` | 3 | OTLP JSON logs | Not read yet |
+| `alerts` | 1 | Anomaly alerts and failed data quality checks | `check_stages.py` (pipeline check), Kafka UI |
+
+Retention and producers are in [kafka/README.md](kafka/README.md), metric names per service in [docs/architecture.md](docs/architecture.md#metrics).
+
 ## Features
 
 - OpenTelemetry auto-instrumentation in Java, Python and Go services, configured only through env vars, with W3C trace context on every call.

@@ -18,6 +18,9 @@ x-otel-env: &otel-env
   OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
   OTEL_TRACES_EXPORTER: otlp
   OTEL_METRICS_EXPORTER: otlp
+  # Export metrics every 15 s instead of the SDK default of 60 s, read by the Java agent, the
+  # Python distro and the Go SDK (restaurants) alike. The collector sends them to otel.metrics.
+  OTEL_METRIC_EXPORT_INTERVAL: "15000"
   OTEL_LOGS_EXPORTER: otlp
   OTEL_RESOURCE_ATTRIBUTES: deployment.environment=local
   # W3C traceparent on every outgoing call, so one order is one trace across services.
@@ -251,7 +254,10 @@ services:
     deploy:
       resources:
         limits:
-          memory: 384m
+          # memory_limiter takes 80 % of this limit (409 MiB) and refuses data once the Go heap
+          # passes that minus its 20 % spike margin (307 MiB). At 384m the collector sat at 96 %
+          # of its limit once metrics were exported every 15 s.
+          memory: 512m
     networks: [tracelake]
 
   kafka-ui:
