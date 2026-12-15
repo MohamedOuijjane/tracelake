@@ -254,7 +254,10 @@ services:
     deploy:
       resources:
         limits:
-          memory: 384m
+          # memory_limiter takes 80 % of this limit (409 MiB) and refuses data once the Go heap
+          # passes that minus its 20 % spike margin (307 MiB). At 384m the collector sat at 96 %
+          # of its limit once metrics were exported every 15 s.
+          memory: 512m
     networks: [tracelake]
 
   kafka-ui:
