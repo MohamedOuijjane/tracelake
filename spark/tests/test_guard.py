@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import time
 import uuid
 from pathlib import Path
 
@@ -114,6 +115,69 @@ def test_stop_kills_a_job_that_ignores_term():
     finally:
         stubborn.kill()
         stubborn.wait()
+
+
+def _locked_driver(job, lock_dir):
+    """The process pair submit.sh starts when TRACELAKE_LOOP_LOCK is set.
+
+    submit.sh execs "flock -n -E 75 <lock> spark-submit ... jobs/<job>.py": flock holds the lock
+    and forks spark-submit as its child, so both command lines name the job.
+    """
+    return subprocess.Popen(
+        [
+            "flock",
+            "-n",
+            "-E",
+            "75",
+            str(lock_dir),
+            "bash",
+            "-c",
+            "sleep 30; true",
+            f"/opt/tracelake/spark/jobs/{job}.py",
+        ]
+    )
+
+
+def _lock_is_free(lock_dir):
+    return subprocess.run(["flock", "-n", str(lock_dir), "true"], timeout=10).returncode == 0
+
+
+def _children(pid):
+    path = Path(f"/proc/{pid}/task/{pid}/children")
+    return [int(child) for child in path.read_text().split()] if path.exists() else []
+
+
+def _alive(pid):
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except FileNotFoundError:
+        return False
+    return state != "Z"
+
+
+def test_stop_ends_flock_and_spark_submit_and_frees_the_loop_lock(tmp_path):
+    job = f"job_{uuid.uuid4().hex}"
+    lock_dir = tmp_path / "tracelake-loop"
+    lock_dir.mkdir()
+    flock = _locked_driver(job, lock_dir)
+    try:
+        deadline = time.monotonic() + 10
+        while not _children(flock.pid) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        submit = _children(flock.pid)
+        assert submit, "flock did not start its child"
+        assert not _lock_is_free(lock_dir)
+
+        result = _guard("stop", job, "5")
+
+        assert result.returncode == 0, result.stderr
+        assert "stopped" in result.stdout
+        assert flock.wait(timeout=10) is not None
+        assert not any(_alive(pid) for pid in submit)
+        assert _lock_is_free(lock_dir)
+    finally:
+        flock.kill()
+        flock.wait()
 
 
 def test_stop_without_a_driver_is_not_an_error():

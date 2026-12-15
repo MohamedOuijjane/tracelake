@@ -39,6 +39,42 @@ job_running() {
   [ -n "$(job_pids)" ]
 }
 
+# Prints the pids of job_pids and of all their descendants. Under TRACELAKE_LOOP_LOCK, submit.sh
+# runs spark-submit under flock, and every child inherits the lock descriptor: a child whose
+# command line does not name the job would keep the loop lock held after the job is stopped.
+job_tree() {
+  local tree f stat pid ppid added _
+  tree=" $(job_pids | tr '\n' ' ') "
+  [ "$tree" = "  " ] && return 0
+  added=1
+  while [ "$added" = 1 ]; do
+    added=0
+    for f in /proc/[0-9]*/stat; do
+      read -r stat 2>/dev/null < "$f" || continue
+      pid="${stat%% *}"
+      stat="${stat##*) }"
+      read -r _ ppid _ <<< "$stat"
+      if [ "$pid" != "$$" ] && [[ "$tree" == *" $ppid "* && "$tree" != *" $pid "* ]]; then
+        tree="$tree$pid "
+        added=1
+      fi
+    done
+  done
+  echo "$tree" | tr ' ' '\n' | grep -v '^$' || true
+}
+
+# Prints each given pid that still runs, once. A zombie has ended and only waits to be reaped.
+still_alive() {
+  local pid stat seen=" "
+  for pid in "$@"; do
+    [[ "$seen" == *" $pid "* ]] && continue
+    seen="$seen$pid "
+    read -r stat 2>/dev/null < "/proc/$pid/stat" || continue
+    stat="${stat##*) }"
+    [ "${stat%% *}" = Z ] || echo "$pid"
+  done
+}
+
 # Cores granted to the running application named <job>, 0 when it is not registered yet.
 granted_cores() {
   curl -fsS --max-time 5 "$MASTER_JSON" 2>/dev/null | python3 -c '
@@ -78,26 +114,29 @@ case "$CMD" in
     ;;
   stop)
     TIMEOUT="${TIMEOUT:-30}"
-    pids="$(job_pids)"
+    pids="$(job_tree)"
     if [ -z "$pids" ]; then
       echo "$JOB is not running"
       exit 0
     fi
     # shellcheck disable=SC2086 # one pid per word
     kill -TERM $pids 2>/dev/null || true
+    # A descendant whose parents are gone moves to init and leaves the tree: keep waiting on
+    # every pid signalled so far as well as on the current tree.
     deadline=$((SECONDS + TIMEOUT))
-    while job_running; do
+    # shellcheck disable=SC2046,SC2086 # one pid per word
+    while pids="$(still_alive $pids $(job_tree))"; [ -n "$pids" ]; do
       if [ "$SECONDS" -ge "$deadline" ]; then
-        pids="$(job_pids)"
         echo "$JOB still runs after ${TIMEOUT} s, sending KILL" >&2
         # shellcheck disable=SC2086
-        [ -z "$pids" ] || kill -KILL $pids 2>/dev/null || true
+        kill -KILL $pids 2>/dev/null || true
         sleep 1
         break
       fi
       sleep 1
     done
-    if job_running; then
+    # shellcheck disable=SC2046,SC2086
+    if [ -n "$(still_alive $pids $(job_tree))" ]; then
       echo "$JOB could not be stopped" >&2
       exit 1
     fi
