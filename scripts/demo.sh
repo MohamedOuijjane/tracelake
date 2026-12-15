@@ -65,6 +65,21 @@ host_available_mb() {
 }
 
 # ------------------------------------------------------------------ helpers
+# Value of TRACELAKE_LOOP_LOCK that compose gives each service, one "service value" per line.
+compose_loop_lock() {
+  docker compose --profile core --profile full --profile demo config --format json 2>/dev/null |
+    python3 -c '
+import json, sys
+try:
+    services = json.load(sys.stdin).get("services", {})
+except ValueError:
+    services = {}
+for name in sys.argv[1:]:
+    env = (services.get(name) or {}).get("environment") or {}
+    print(name, env.get("TRACELAKE_LOOP_LOCK") or "-")
+' spark-master airflow-scheduler
+}
+
 project_name() {
   "${DC[@]}" config 2>/dev/null | sed -n 's/^name: *//p' | head -n 1
 }
@@ -245,6 +260,27 @@ opt_preflight() {
   else
     ok "no container of '$project' comes from another folder"
   fi
+
+  # submit.sh runs pipeline_loop under an exclusive lock on this directory and the Airflow
+  # Spark jobs under a shared one, so the two never take the worker cores at the same time.
+  local service value live
+  while read -r service value; do
+    if [ "$value" = "-" ]; then
+      warn "TRACELAKE_LOOP_LOCK is not set for $service in docker-compose.yml: Airflow Spark jobs and make loop are not coordinated"
+    else
+      ok "TRACELAKE_LOOP_LOCK=$value for $service (docker-compose.yml)"
+    fi
+  done < <(compose_loop_lock)
+  if service_running spark-master; then
+    live="$("${DC[@]}" exec -T spark-master printenv TRACELAKE_LOOP_LOCK 2>/dev/null || true)"
+    if [ -n "$live" ]; then
+      ok "TRACELAKE_LOOP_LOCK=$live in the running spark-master"
+    else
+      warn "TRACELAKE_LOOP_LOCK is not set in the running spark-master: it was created before the lock existed, recreate it with option 2"
+    fi
+  else
+    info "spark-master is not running: the live TRACELAKE_LOOP_LOCK is checked once it runs"
+  fi
 }
 
 opt_start_stack() {
@@ -346,6 +382,25 @@ opt_heal() {
   tail -n 5 "$INCIDENTS"
 }
 
+# make demo-checks unpauses and triggers data_quality and daily_performance_report. It refuses
+# while pipeline_loop is stopped or Gold is not fresh: show why in yellow and keep the menu going.
+run_demo_checks() {
+  local out line
+  show "make demo-checks"
+  if out="$(make --no-print-directory demo-checks 2>&1)"; then
+    [ -z "$out" ] || printf '%s\n' "$out"
+    ok "data_quality and daily_performance_report triggered"
+  else
+    while IFS= read -r line; do
+      case "$line" in
+        make:\ \*\*\**|"") ;;
+        *) warn "$line" ;;
+      esac
+    done <<< "$out"
+    warn "the Airflow checks were not triggered: run option 9 again once the loop runs and Gold is fresh"
+  fi
+}
+
 opt_airflow_grafana() {
   title "9. Airflow and Grafana"
   local avail
@@ -372,7 +427,8 @@ opt_airflow_grafana() {
   fi
   info "Airflow  http://localhost:8081  (AIRFLOW_ADMIN_USER / AIRFLOW_ADMIN_PASSWORD in .env)"
   info "Grafana  http://localhost:3000  (GRAFANA_ADMIN_USER / GRAFANA_ADMIN_PASSWORD in .env)"
-  warn "a DAG that submits a Spark job (hudi_maintenance, model_retrain) waits for a worker core while Bronze and pipeline_loop run"
+  run_demo_checks
+  warn "while pipeline_loop runs it holds the loop lock: hudi_maintenance and model training refuse to start until it is paused"
   if loop_running && confirm "Pause pipeline_loop now? (restart it later with option 4 or make loop)"; then
     stop_loop
   fi

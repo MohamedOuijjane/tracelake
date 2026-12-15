@@ -140,14 +140,14 @@ make airflow-on  # only for the Airflow step, then make airflow-off
 
 | Option | What it does |
 |---|---|
-| 1 | Preflight: Docker context `desktop-linux`, Docker reachable, repo root, containers of the same project from another folder |
+| 1 | Preflight: Docker context `desktop-linux`, Docker reachable, repo root, containers of the same project from another folder, `TRACELAKE_LOOP_LOCK` in compose and in the running spark-master |
 | 2 | `make demo-lite` (no Kafka UI, no Airflow), then waits until all services are healthy |
 | 3 | k6 for a duration you choose (default 120m) |
 | 4 | `make bronze`, `make catchup`, `make loop` |
 | 5 | Last detection (window, root cause, candidates) and Gold rows per service |
 | 6 | Prediction: checks 25 Gold rows per service, pauses the loop, runs `predict_red_metrics`, restarts the loop |
 | 7, 8 | Inject F1, F2 or F5 and wait for the detection; heal and show `incidents.csv` |
-| 9 | Starts Airflow (and Grafana if needed), stopping k6 first when the host has less than 1.5 GB available; prints the URLs, offers to pause the loop, reminds to run 16 after |
+| 9 | Starts Airflow (and Grafana if needed), stopping k6 first when the host has less than 1.5 GB available; runs `make demo-checks` (a refusal is shown in yellow), prints the URLs, offers to pause the loop, reminds to run 16 after |
 | 10 | Empties the `silver` and `gold` buckets after a confirmation and rebuilds the last hour (tables refused for timeline layout 2) |
 | 11, 12, 13 | Open the URLs; full auto (1 to 4, wait for Gold, 6); `make down` (volumes kept) |
 | 14, 15 | Kafka UI on (http://localhost:8085) and off |
