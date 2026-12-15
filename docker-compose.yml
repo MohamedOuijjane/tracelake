@@ -18,6 +18,9 @@ x-otel-env: &otel-env
   OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
   OTEL_TRACES_EXPORTER: otlp
   OTEL_METRICS_EXPORTER: otlp
+  # Export metrics every 15 s instead of the SDK default of 60 s, read by the Java agent, the
+  # Python distro and the Go SDK (restaurants) alike. The collector sends them to otel.metrics.
+  OTEL_METRIC_EXPORT_INTERVAL: "15000"
   OTEL_LOGS_EXPORTER: otlp
   OTEL_RESOURCE_ATTRIBUTES: deployment.environment=local
   # W3C traceparent on every outgoing call, so one order is one trace across services.
