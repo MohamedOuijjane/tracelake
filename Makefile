@@ -7,7 +7,7 @@ DEMO := $(COMPOSE) --profile demo
 ALL  := $(COMPOSE) --profile core --profile full --profile demo
 
 .DEFAULT_GOAL := help
-.PHONY: help env vm-env up up-full demo demo-lite demo-checks airflow-on airflow-off down clean topics logs ps test test-spark test-dags lint seed bronze loop catchup order dlq-peek bad-message chaos heal chaos-status control day
+.PHONY: help env vm-env menu up up-full demo demo-lite demo-checks airflow-on airflow-off down clean topics logs ps test test-spark test-dags lint seed bronze loop catchup order dlq-peek bad-message chaos heal chaos-status control day
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "} {printf "  %-12s %s\n", $$1, $$2}'
@@ -17,6 +17,9 @@ env:
 
 vm-env: ## Generate private credentials on a fresh Linux VM, preserving any existing .env
 	@python3 scripts/vm_env.py
+
+menu: ## Interactive demo menu: start, traffic, Spark, faults, prediction by number (scripts/demo.sh)
+	@bash scripts/demo.sh
 
 # Start in two steps. The first "up" starts everything, including the one-shot init jobs
 # (kafka-init, minio-init, airflow-init), which exit when done. The second waits until every
